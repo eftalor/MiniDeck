@@ -100,5 +100,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 ## Ideas not done yet
 
-Repeat button, media keys / shortcuts, compact mode, album art in the song list, a shorter startup spinner
-(about 14 s cold: Music launch plus cue), Developer ID signing and notarization, a Homebrew cask.
+- **Resume for songs outside a playlist:** a song played from an Apple Music station or "Up Next" is saved with
+  `playlist = ""` and may not be in the library, so `cue` can't find it and logs `resume: failed`. Handle it more
+  gracefully (e.g. show "Couldn't resume" and stay on the saved song, or skip the resume).
+- Polling while playing could go from every 5 s to 10 s (notifications already catch song changes). It's a small gain.
+- An online cover that's wrong gets cached; maybe a "Refresh artwork" in the right-click menu.
+- Repeat button, media keys / shortcuts, compact mode, album art in the song list, a shorter startup spinner
+  (about 14 s cold: Music launch plus cue), Developer ID signing and notarization, a Homebrew cask.
