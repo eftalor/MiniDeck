@@ -2,7 +2,7 @@
 
 A floating mini player for Apple Music on macOS that controls Music.app through AppleScript and Apple Events.
 User-facing docs are in `README.md`. This file covers how to build, test and release, and the traps found so far
-(up to 0.29, 2026-11-28).
+(up to 0.31, 2026-11-29).
 
 ## Build
 
@@ -54,6 +54,12 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - `SearchField` (an NSSearchField wrapper that handles arrows, Return and Esc).
 - `TrackListView.swift`: the song list. `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion
   tracking. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+- `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
+  - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
+  - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
+  - `PlaylistCache`: the playlist list, loaded at start and refreshed once per launch (an empty answer, which
+    Music gives while its library loads, keeps the cached list).
+  - The log shows `art: cache|from Music|online` per new album.
 
 ## Traps (all found the hard way)
 
@@ -71,6 +77,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   `loadingText` is set, or the UI flashes "Not playing".
 - **Popovers must not change size while open**: resizing one while typing crashed AppKit (`NSPopoverFrame
   setFrameSize` during a constraints pass). The playlist picker has a fixed size.
+- **Music stops answering while it shows a message** (on the Pro: a warning when asked to play at volume 0).
+  Every script has a `with timeout`; a -1712 timeout sets `musicBlocked`, and the player shows a "Music is showing a
+  message" button that brings Music forward. `ensureAudible()` raises a 0 volume before any play; `cue` skips at
+  volume 1, not 0. To simulate an unresponsive Music: `kill -STOP $(pgrep -x Music)`, then `kill -CONT`.
 - **Non-activating panel**: to type into a popover, call `NSApp.activate` and make the field first responder.
 - **Unsigned builds on a company-managed Mac:** a browser-downloaded copy can freeze at launch (main thread stuck at
   `_dyld_start`, no log line, no crash report) because endpoint security holds new unsigned binaries. Removing the
