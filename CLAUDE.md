@@ -52,8 +52,23 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - the player; the volume popover; the playlist picker popover; the right-click menu;
   - `ScrollCatcher` (scroll over the volume icon);
   - `SearchField` (an NSSearchField wrapper that handles arrows, Return and Esc).
+- **Controls-only strip** (`model.compact`, 2026-11-29; user's spec):
+  - `PlayerView.strip`: grip, prev/play/next, `Marquee` title, volume, playlist picker; 340 pt wide, as tall as
+    the menu bar (`model.stripHeight`, from `safeAreaInsets.top` on a notched screen, else
+    `frame.maxY - visibleFrame.maxY`; 34 pt on the Air). Switch: the button left of the pin, right-click menu,
+    ⇧⌘M (app menu), double-click the strip's title or grip.
+  - `Marquee.swift`: `DragAreaView` (drags the window with `performDrag`, double-click action) and `MarqueeView`
+    (a `CATextLayer` with a keyframe `position.x` animation: 2 s hold, 30 pt/s, the text twice with a `•` gap;
+    paused on hover via layer `speed`/`timeOffset`; only while playing and visible; truncates with Reduce Motion).
+    It restarts only when its key (content, size, scroll on/off, scale) changes, so polls don't reset it.
+  - `main.swift` placement: each mode's top-left corner in UserDefaults `fullTopLeft` / `stripTopLeft` (the old
+    `NSWindow Frame MiniDeckPanel` autosave is read once to migrate, then no longer used). On a switch the mode's
+    saved spot wins if half of it is on a screen; otherwise the corner nearest the screen edges stays put.
+    `placing` stops saves while code moves the window.
+  - **Spaces (both modes, user's choice):** `collectionBehavior = []`, so the panel stays on the Space it opened on
+    and never shows over full-screen apps. Before 2026-11-29 it was `[.canJoinAllSpaces, .fullScreenAuxiliary]`.
 - `TrackListView.swift`: the song list. `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion
-  tracking. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+  tracking, placement. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
   - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
@@ -81,6 +96,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   Every script has a `with timeout`; a -1712 timeout sets `musicBlocked`, and the player shows a "Music is showing a
   message" button that brings Music forward. `ensureAudible()` raises a 0 volume before any play; `cue` skips at
   volume 1, not 0. To simulate an unresponsive Music: `kill -STOP $(pgrep -x Music)`, then `kill -CONT`.
+- **SF Symbols that don't exist render as nothing**, with no error: `circle.grid.2x3.fill` (the planned grip) is
+  missing on macOS 27. Check with `NSImage(systemSymbolName:accessibilityDescription:) != nil` in `swift -e`.
 - **Non-activating panel**: to type into a popover, call `NSApp.activate` and make the field first responder.
 - **Unsigned builds on a company-managed Mac:** a browser-downloaded copy can freeze at launch (main thread stuck at
   `_dyld_start`, no log line, no crash report) because endpoint security holds new unsigned binaries. Removing the
@@ -92,6 +109,14 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - Find the window: CGWindowList, owner `MiniDeck`. The player is about 360×140 pt; popovers are separate windows.
 - Capture one window with `screencapture -x -o -l <windowID>`. Glass windows look flat grey that way; for README
   shots, capture the screen region (`screencapture -R`) and use a window capture's alpha as a mask.
+  - A region capture shows whatever is behind the glass (on the Air, often the user's mail), so README shots are
+    window captures in dark mode (matching `docs/screenshot.png`). A per-app `AppleInterfaceStyle Dark` default
+    did nothing; toggle the system briefly instead and put it back:
+    `tell application "System Events" to tell appearance preferences to set dark mode to true|false`.
+  - `docs/strip.png` (2026-11-29): `screencapture -x -l <id>` (with shadow) right after a mode switch, during the
+    marquee's 2 s hold.
+- Mode switch without clicking: `click menu item "Controls Only / Full Player" of menu 1 of menu bar item
+  "MiniDeck" of menu bar 1` of process "MiniDeck". Saved spots: `defaults read local.minideck` (`*TopLeft`).
 - Synthetic clicks and typing with CGEvent work. Check that MiniDeck is the front app before typing, so keystrokes
   can't land in another app. Universal Control can take the mouse away.
 - Opening the About panel via System Events: `click menu item "About MiniDeck" of menu 1 of menu bar item "MiniDeck"
@@ -100,10 +125,15 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 ## Ideas not done yet
 
+- **Parked by the user (2026-11-29): menu bar support.** Their menu bar is crowded and notched Macs hide overflowing
+  items. Options were a real `NSStatusItem` with inline buttons, or the strip placed inside the menu bar itself
+  (override `constrainFrameRect`, status-bar window level; risks the notch and covering menu items).
+- Not yet checked by hand: Spaces and full-screen behaviour (needs a person to switch Spaces), and the strip moving
+  between screens with different menu bar heights (only one screen on the Air).
 - **Resume for songs outside a playlist:** a song played from an Apple Music station or "Up Next" is saved with
   `playlist = ""` and may not be in the library, so `cue` can't find it and logs `resume: failed`. Handle it more
   gracefully (e.g. show "Couldn't resume" and stay on the saved song, or skip the resume).
 - Polling while playing could go from every 5 s to 10 s (notifications already catch song changes). It's a small gain.
 - An online cover that's wrong gets cached; maybe a "Refresh artwork" in the right-click menu.
-- Repeat button, media keys / shortcuts, compact mode, album art in the song list, a shorter startup spinner
+- Repeat button, media keys / shortcuts, album art in the song list, a shorter startup spinner
   (about 14 s cold: Music launch plus cue), Developer ID signing and notarization, a Homebrew cask.

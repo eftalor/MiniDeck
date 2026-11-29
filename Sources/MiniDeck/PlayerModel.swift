@@ -56,6 +56,21 @@ final class PlayerModel: ObservableObject {
     }
     var onFloatingChange: ((Bool) -> Void)?
 
+    /// Controls-only strip instead of the full player (remembered between launches).
+    @Published var compact = UserDefaults.standard.bool(forKey: "compact") {
+        didSet {
+            guard compact != oldValue else { return }
+            UserDefaults.standard.set(compact, forKey: "compact")
+            // Popovers anchored to a view that's about to vanish: close them first.
+            showVolume = false
+            showPlaylists = false
+            onCompactChange?()
+        }
+    }
+    var onCompactChange: (() -> Void)?
+    /// The strip is as tall as the menu bar on its screen; set by the window.
+    @Published var stripHeight: CGFloat = 24
+
     // MARK: - Volume (Music's own, not the Mac's)
     @Published var volume: Double = 50
     @Published var showVolume = false

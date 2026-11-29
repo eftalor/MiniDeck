@@ -5,7 +5,7 @@ import SwiftUI
 struct WindowBackground: NSViewRepresentable {
     var glass: Bool
     var clear: Bool
-    static let radius: CGFloat = 16
+    var radius: CGFloat = 16
 
     final class Holder: NSView { var key = "" }
 
@@ -13,7 +13,7 @@ struct WindowBackground: NSViewRepresentable {
     func updateNSView(_ v: Holder, context: Context) { apply(v) }
 
     private func apply(_ v: Holder) {
-        let key = "\(glass)-\(clear)"
+        let key = "\(glass)-\(clear)-\(radius)"
         guard key != v.key else { return }
         v.key = key
         v.subviews.forEach { $0.removeFromSuperview() }
@@ -21,7 +21,7 @@ struct WindowBackground: NSViewRepresentable {
         if glass, #available(macOS 26, *) {
             let g = NSGlassEffectView()
             g.style = clear ? .clear : .regular
-            g.cornerRadius = Self.radius
+            g.cornerRadius = radius
             bg = g
         } else {
             let e = NSVisualEffectView()
@@ -29,7 +29,7 @@ struct WindowBackground: NSViewRepresentable {
             e.blendingMode = .behindWindow
             e.state = .active
             e.wantsLayer = true
-            e.layer?.cornerRadius = Self.radius
+            e.layer?.cornerRadius = radius
             e.layer?.masksToBounds = true
             if glass { e.alphaValue = 0.7 }   // older macOS: a lighter blur instead of glass
             bg = e
@@ -46,16 +46,106 @@ struct PlayerView: View {
     var onMinimize: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            player
-            if model.showQueue {
-                Divider().padding(.horizontal, 12)
-                TrackListView(model: model).frame(height: 220)
-                    .padding(.bottom, 6)
+        if model.compact {
+            strip
+        } else {
+            VStack(spacing: 0) {
+                player
+                if model.showQueue {
+                    Divider().padding(.horizontal, 12)
+                    TrackListView(model: model).frame(height: 220)
+                        .padding(.bottom, 6)
+                }
             }
+            .frame(width: 360)
+            .background(WindowBackground(glass: model.glass, clear: model.glassClear))
         }
-        .frame(width: 360)
-        .background(WindowBackground(glass: model.glass, clear: model.glassClear))
+    }
+
+    // MARK: - Controls-only strip
+
+    static let stripWidth: CGFloat = 340
+
+    /// ⠿ ⏮ ⏯ ⏭  Title — Artist  🔊 ♫▾, as tall as the menu bar.
+    private var strip: some View {
+        let h = model.stripHeight
+        let toggle = { model.compact.toggle() }
+        return HStack(spacing: 2) {
+            Image(systemName: "ellipsis")   // turned upright: a ⋮ grip
+                .font(.system(size: 11, weight: .bold))
+                .rotationEffect(.degrees(90))
+                .foregroundStyle(.secondary)
+                .frame(width: 14, height: h)
+                .overlay(DragArea(help: "Drag to move. Double-click for the full player", onDoubleClick: toggle))
+            stripControl("backward.fill", size: 11, height: h, action: model.previous)
+            stripControl(model.info.isPlaying ? "pause.fill" : "play.fill", size: 14, height: h, action: model.playPause)
+            stripControl("forward.fill", size: 11, height: h, action: model.next)
+            if model.musicBlocked {
+                Button(action: model.showMusic) {
+                    Image(systemName: "exclamationmark.bubble.fill").font(.system(size: 11))
+                        .foregroundStyle(Color.orange).frame(width: 20, height: h)
+                }
+                .buttonStyle(.plain)
+                .help("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+            }
+            if model.loadingText != nil {
+                ProgressView().controlSize(.small).scaleEffect(0.5).frame(width: 14, height: h)
+            }
+            Marquee(content: stripContent, running: stripScrolls,
+                    help: "\(stripContent.title)\(stripContent.detail.isEmpty ? "" : " — " + stripContent.detail)\nDouble-click for the full player",
+                    onDoubleClick: toggle)
+                .frame(maxWidth: .infinity)
+                .frame(height: h)
+            volumeButton
+            playlistMenu
+        }
+        .padding(.horizontal, 8)
+        .frame(width: Self.stripWidth, height: h)
+        .background(WindowBackground(glass: model.glass, clear: model.glassClear, radius: min(h / 2, 10)))
+        .contextMenu { menuItems }
+    }
+
+    private var stripContent: MarqueeView.Content {
+        if let loading = model.loadingText { return .init(title: loading, dim: true) }
+        if model.musicBlocked { return .init(title: "Music is showing a message", warn: true) }
+        let detail: String
+        if !model.running, model.info.name.isEmpty { detail = "press play to start it" }
+        else if !model.errorText.isEmpty { detail = model.errorText }
+        else { detail = model.info.artist }
+        return .init(title: title, detail: detail)
+    }
+
+    /// Scroll only while Music plays and the strip can be seen.
+    private var stripScrolls: Bool {
+        model.info.isPlaying && model.windowVisible && model.loadingText == nil
+    }
+
+    private func stripControl(_ symbol: String, size: CGFloat, height: CGFloat,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size)).frame(width: 22, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button(model.compact ? "Full player" : "Controls only") { model.compact.toggle() }
+        if !model.compact {
+            Button(model.showQueue ? "Hide song list" : "Show song list") { model.showQueue.toggle() }
+        }
+        Toggle("Always on top", isOn: Binding(get: { model.floating }, set: { model.floating = $0 }))
+        Button(model.glass ? "Turn glass off" : "Turn glass on") { model.glass.toggle() }
+        Button(model.glassClear ? "Glass style: frosted" : "Glass style: clear") { model.glassClear.toggle() }
+        Divider()
+        Button("Refresh playlists", action: model.refreshPlaylists)
+        Toggle("Start Music hidden with MiniDeck", isOn: Binding(
+            get: { model.autoStartMusic }, set: { model.autoStartMusic = $0 }))
+        Toggle("Quit Music when MiniDeck quits", isOn: Binding(
+            get: { model.quitMusicOnExit }, set: { model.quitMusicOnExit = $0 }))
+        Divider()
+        Button("About MiniDeck \(About.version)") { About.show() }
+        Button("Quit MiniDeck") { NSApp.terminate(nil) }
     }
 
     private var player: some View {
@@ -139,6 +229,14 @@ struct PlayerView: View {
         }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 2) {
+                Button(action: { model.compact = true }) {
+                    Image(systemName: "rectangle.compress.vertical")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("Controls only: a slim strip (double-click its title to come back)")
                 Button(action: { model.floating.toggle() }) {
                     Image(systemName: model.floating ? "pin.fill" : "pin")
                         .font(.system(size: 11))
@@ -160,21 +258,7 @@ struct PlayerView: View {
             .padding(.top, 4)
             .padding(.trailing, 8)
         }
-        .contextMenu {
-            Button(model.showQueue ? "Hide song list" : "Show song list") { model.showQueue.toggle() }
-            Toggle("Always on top", isOn: Binding(get: { model.floating }, set: { model.floating = $0 }))
-            Button(model.glass ? "Turn glass off" : "Turn glass on") { model.glass.toggle() }
-            Button(model.glassClear ? "Glass style: frosted" : "Glass style: clear") { model.glassClear.toggle() }
-            Divider()
-            Button("Refresh playlists", action: model.refreshPlaylists)
-            Toggle("Start Music hidden with MiniDeck", isOn: Binding(
-                get: { model.autoStartMusic }, set: { model.autoStartMusic = $0 }))
-            Toggle("Quit Music when MiniDeck quits", isOn: Binding(
-                get: { model.quitMusicOnExit }, set: { model.quitMusicOnExit = $0 }))
-            Divider()
-            Button("About MiniDeck \(About.version)") { About.show() }
-            Button("Quit MiniDeck") { NSApp.terminate(nil) }
-        }
+        .contextMenu { menuItems }
     }
 
     private var title: String {

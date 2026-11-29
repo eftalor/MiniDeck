@@ -41,8 +41,18 @@ Apple Music subscription, AirPlay, EQ and lossless settings all keep working exa
 - Playlist picker with fuzzy search: type a few letters ("dmh" finds "Deep/Minimal House"), arrows to move, Return to play; a checkmark marks the one that's playing
 - Optional **song list** under the player that follows along and jumps to the current song; double-click to play any song
 
+**Controls only**
+
+<img src="docs/strip.png" width="386" alt="MiniDeck as a slim strip: grip, previous, pause, next, 'Space Love — Silenx', volume and the playlist button">
+
+- A slim strip just as tall as your menu bar: previous / play / next, the song, volume and the playlist picker
+- Drop it anywhere: drag it by the `⋮` grip or the title
+- A title too long to fit scrolls slowly while music plays, and pauses while your pointer is over it (with *Reduce motion* on it just truncates)
+- Switch with the button next to the pin, the right-click menu or ⇧⌘M; double-click the strip's title to go back
+- The strip and the full player each remember their own spot
+
 **Window**
-- Borderless panel that lives on every Space, with a **pin button** to keep it always on top (or not)
+- Borderless panel that stays on the Space you opened it on and keeps out of full-screen apps, with a **pin button** to keep it always on top (or not)
 - **Liquid Glass** background on macOS 26 (clear or frosted), or the classic dark blur — one-click toggle next to the pin
 - Built-in close / minimize buttons, Dock icon, ⌘Q
 - Remembers its position
@@ -114,7 +124,8 @@ The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` 
 |---|---|
 | `MusicBridge.swift` | Talks to Music.app: compiled AppleScript on a serial queue for queries, raw Apple Events for the transport buttons so they never wait behind a slow query |
 | `PlayerModel.swift` | State, polling, Music's `playerInfo` notifications for instant track changes, resume, volume, artwork fallback, the fuzzy playlist matcher |
-| `PlayerView.swift` | The SwiftUI player, glass background, playlist picker |
+| `PlayerView.swift` | The SwiftUI player and controls-only strip, glass background, playlist picker |
+| `Marquee.swift` | The strip's scrolling title and drag areas |
 | `TrackListView.swift` | The optional song list |
 | `main.swift` | The floating borderless panel, app menu and lifecycle |
 | `Cache.swift` | Caches for album art (per album, memory + disk), song lists and the playlist list |
@@ -137,7 +148,6 @@ Ideas, not promises:
 
 - Repeat button
 - Keyboard shortcuts / media keys
-- Compact "controls only" mode
 - Album art in the song list
 
 ## Credits
