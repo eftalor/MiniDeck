@@ -63,7 +63,18 @@ struct PlayerView: View {
             artwork
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                if model.musicBlocked {
+                    // Music is stuck on a message (it answers nothing until it's dismissed).
+                    Button(action: model.showMusic) {
+                        Label("Music is showing a message: click to see it", systemImage: "exclamationmark.bubble")
+                            .font(.system(size: 11)).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.orange)
+                    .help("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                } else {
+                    Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
                 // Always laid out (hidden when empty) so the window height stays fixed.
                 if let loading = model.loadingText {
                     HStack(spacing: 6) {

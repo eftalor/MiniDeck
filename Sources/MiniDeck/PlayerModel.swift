@@ -14,6 +14,7 @@ final class PlayerModel: ObservableObject {
             // Play was pressed while loading: play now that it's ready.
             if loadingText == nil, oldValue != nil, playAfterLoading {
                 playAfterLoading = false
+                ensureAudible()
                 bridge.play()
             }
         }
@@ -73,6 +74,29 @@ final class PlayerModel: ObservableObject {
             self.bridge.setVolume(Int(self.volume))
         }
     }
+    /// Music may stop and show a warning when asked to play at volume 0, and while that
+    /// warning is up it answers nothing. So before playing, bring a muted Music back up.
+    /// Returns true when it changed the volume. The change is queued ahead of the play.
+    @discardableResult
+    func ensureAudible() -> Bool {
+        guard volume < 1 else { return false }
+        let v = volumeBeforeMute >= 1 ? volumeBeforeMute : 50
+        Log.write("volume was 0; setting it to \(Int(v)) before playing")
+        volume = v
+        volumeHoldUntil = Date().addingTimeInterval(2)
+        bridge.setVolume(Int(v))
+        return true
+    }
+
+    // MARK: - Music not answering (usually: it's showing a message)
+    @Published var musicBlocked = false
+    func showMusic() {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: MusicBridge.bundleID).first
+        else { return }
+        app.unhide()
+        app.activate()
+    }
+
     func toggleMute() {
         if volume > 0 { volumeBeforeMute = volume; setVolume(0) }
         else { setVolume(volumeBeforeMute > 0 ? volumeBeforeMute : 50) }
@@ -268,6 +292,11 @@ final class PlayerModel: ObservableObject {
     }
 
     func start() {
+        bridge.onResponsiveChange = { [weak self] ok in
+            guard let self else { return }
+            self.musicBlocked = !ok
+            if ok { self.errorText = ""; self.pollSoon() }
+        }
         if resumePending {
             showSavedSong()
             loadingText = "Picking up where you left off…"
@@ -368,7 +397,9 @@ final class PlayerModel: ObservableObject {
             guard let self else { return }
             self.polling = false
             guard let new else {
-                self.errorText = "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)"
+                self.errorText = self.musicBlocked
+                    ? "Music isn't answering. It may be showing a message: click to show Music"
+                    : "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)"
                 return
             }
             self.errorText = ""
@@ -435,6 +466,7 @@ final class PlayerModel: ObservableObject {
         info.name = t.name; info.artist = t.artist; info.trackID = t.trackID
         info.position = 0; positionStamp = Date()
         loadingText = "Loading song…"
+        ensureAudible()
         bridge.cue(trackID: t.trackID, playlistID: tracksFor, position: 0, thenPlay: true) { [weak self] result in
             Log.write("play from list: \(result)")
             self?.loadingText = nil
@@ -495,12 +527,16 @@ final class PlayerModel: ObservableObject {
             info.state = playAfterLoading ? "playing" : "paused"
             return
         }
+        let starting = !info.isPlaying
         info.position = livePosition(at: Date()); positionStamp = Date()
         info.state = info.isPlaying ? "paused" : "playing"   // instant feedback
         holdStateUntil = Date().addingTimeInterval(1.5)
         withMusic { [weak self] in
             guard let self else { return }
-            if self.resumePending { self.resume(thenPlay: true) } else { self.bridge.playPause() }
+            if self.resumePending { self.ensureAudible(); self.resume(thenPlay: true) }
+            // The volume change goes through the AppleScript queue, so play through it too (in order).
+            else if starting, self.ensureAudible() { self.bridge.play() }
+            else { self.bridge.playPause() }
         }
         pollSoon(in: 1.6)   // after the 1.5 s hold, confirm the real state
     }
@@ -525,7 +561,7 @@ final class PlayerModel: ObservableObject {
         // Let the menu finish closing before changing state that resizes the view.
         info.playlist = p.name; info.playlistID = p.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            self?.withMusic { self?.bridge.play(p) }
+            self?.withMusic { self?.ensureAudible(); self?.bridge.play(p) }
         }
     }
     func seek(fraction: Double) {

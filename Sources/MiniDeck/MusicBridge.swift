@@ -27,6 +27,10 @@ final class MusicBridge {
     static let bundleID = "com.apple.Music"
     private let queue = DispatchQueue(label: "minideck.applescript")
     private var cache: [String: NSAppleScript] = [:]
+    /// Called (on main) with true when Music stops answering in time, false when it answers again.
+    /// Music stops answering while it shows a message (for example about its volume being at 0).
+    var onResponsiveChange: ((Bool) -> Void)?
+    private var unresponsive = false
 
     var isMusicRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
@@ -43,6 +47,12 @@ final class MusicBridge {
         }
         var err: NSDictionary?
         let result = script.executeAndReturnError(&err)
+        let timedOut = (err?[NSAppleScript.errorNumber] as? Int) == -1712
+        if timedOut != unresponsive, err == nil || timedOut {
+            unresponsive = timedOut
+            Log.write(timedOut ? "Music isn't answering (timed out)" : "Music answers again")
+            DispatchQueue.main.async { self.onResponsiveChange?(!timedOut) }
+        }
         if let err { Log.write("AppleScript error: \(err)"); return nil }
         return result
     }
@@ -115,6 +125,7 @@ final class MusicBridge {
 
     func artwork(_ done: @escaping (NSImage?) -> Void) {
         run("""
+        with timeout of 5 seconds
         tell application "Music"
             try
                 return raw data of artwork 1 of current track
@@ -123,6 +134,7 @@ final class MusicBridge {
                 return data of artwork 1 of current track
             end try
         end tell
+        end timeout
         """) { d in
             guard let data = d?.data, !data.isEmpty else { done(nil); return }
             done(NSImage(data: data))
@@ -131,6 +143,7 @@ final class MusicBridge {
 
     func playlists(_ done: @escaping ([Playlist]) -> Void) {
         run("""
+        with timeout of 15 seconds
         tell application "Music"
             set mdOut to ""
             repeat with mdList in (every user playlist whose special kind is none)
@@ -138,6 +151,7 @@ final class MusicBridge {
             end repeat
             return mdOut
         end tell
+        end timeout
         """) { d in
             let rows = (d?.stringValue ?? "").components(separatedBy: "\u{1E}")
             done(rows.compactMap { row in
@@ -246,7 +260,8 @@ final class MusicBridge {
             set mdShuffle to shuffle enabled
             set mdResult to "failed"
             try
-                set sound volume to 0
+                -- Nearly silent, but not 0: playing at 0 can make Music stop and show a warning.
+                set sound volume to 1
                 \(walk)
                 if mdResult is not "queue" then
                     \(single)
