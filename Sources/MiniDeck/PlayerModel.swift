@@ -4,7 +4,9 @@ import Combine
 final class PlayerModel: ObservableObject {
     @Published var info = TrackInfo()
     @Published var artwork: NSImage?
-    @Published var playlists: [Playlist] = []
+    @Published var playlists: [Playlist] = PlaylistCache.load()   // refreshed from Music once per launch
+    private var playlistsFresh = false
+    private var playlistsLoading = false
     @Published var running = false
     @Published var errorText = ""
     @Published var hoverWindowButtons = false
@@ -238,7 +240,9 @@ final class PlayerModel: ObservableObject {
         t.duration = r["duration"] as? Double ?? 0
         info = t
         artTrackID = artKey(t)
-        fetchOnlineArtwork(for: t)   // Music isn't up yet, so use the catalog art
+        // Music isn't up yet: use the cached picture, else the catalog art.
+        if let cached = ArtCache.image(for: artTrackID) { artwork = cached } else { fetchOnlineArtwork(for: t) }
+        if showQueue { loadTracks() }
     }
 
     func quitMusicIfWanted() {
@@ -353,10 +357,10 @@ final class PlayerModel: ObservableObject {
         update(with: new)
     }
 
-    /// Track artwork by song identity rather than Music's ID, which the
-    /// broadcast doesn't share in the same form.
+    /// Artwork is per album (artist + album), so songs from one album share it, and the cache
+    /// is keyed the same way. Music's IDs aren't used: the broadcast doesn't share them in the same form.
     private func artKey(_ t: TrackInfo) -> String {
-        t.name.isEmpty && t.artist.isEmpty ? "" : "\(t.artist)|\(t.album)|\(t.name)"
+        ArtCache.key(artist: t.artist, album: t.album, name: t.name)
     }
 
     private func update(with new: TrackInfo) {
@@ -372,11 +376,13 @@ final class PlayerModel: ObservableObject {
         let key = artKey(merged)
         guard key != artTrackID else { return }
         artTrackID = key
+        if let cached = ArtCache.image(for: key) { artwork = cached; Log.write("art: cache"); return }   // no request at all
         artwork = nil
         guard !key.isEmpty else { return }
         bridge.artwork { [weak self] img in
             guard let self, self.artTrackID == key else { return }
-            if let img { self.artwork = img } else { self.fetchOnlineArtwork(for: merged) }
+            if let img { self.artwork = img; ArtCache.store(img, for: key); Log.write("art: from Music") }
+            else { self.fetchOnlineArtwork(for: merged) }
         }
     }
 
@@ -390,7 +396,7 @@ final class PlayerModel: ObservableObject {
             }
             return
         }
-        if playlists.isEmpty { refreshPlaylists() }
+        if !playlistsFresh { refreshPlaylists() }
         guard !polling else { return }
         polling = true
         bridge.status { [weak self] new in
@@ -438,23 +444,36 @@ final class PlayerModel: ObservableObject {
             URLSession.shared.dataTask(with: big) { d, _, _ in
                 guard let d, let img = NSImage(data: d) else { return }
                 DispatchQueue.main.async { [weak self] in
+                    ArtCache.store(img, for: id)
+                    Log.write("art: online")
                     if self?.artTrackID == id { self?.artwork = img }
                 }
             }.resume()
         }.resume()
     }
 
+    /// Show the playlist's songs: from the cache at once, then from Music only when the
+    /// cached list is over 5 minutes old (or `force`, from Refresh).
     func loadTracks(force: Bool = false) {
-        guard showQueue, running else { return }
+        guard showQueue else { return }
         let pid = info.playlistID
         if !force, pid == tracksFor { return }
         tracksFor = pid                       // don't re-request on every poll
         guard !pid.isEmpty else { tracks = []; return }
+        let cached = TrackCache.load(pid)
+        if let cached { tracks = cached.tracks }
+        if !force, let cached, Date().timeIntervalSince(cached.saved) < 300 { return }
+        guard running else {
+            if cached == nil { tracks = [] }
+            tracksFor = ""                    // ask Music once it's up
+            return
+        }
         bridge.tracks { [weak self] result in
-            guard let self else { return }
-            self.tracks = result?.tracks ?? []
-            if let r = result { self.tracksFor = r.playlistID }
-            Log.write("loaded \(self.tracks.count) songs for the list")
+            guard let self, let r = result else { return }
+            TrackCache.save(r.playlistID, r.tracks)
+            guard r.playlistID == self.tracksFor else { return }   // the playlist changed meanwhile
+            if r.tracks != self.tracks { self.tracks = r.tracks }
+            Log.write("loaded \(r.tracks.count) songs for the list\(cached == nil ? "" : " (refreshed)")")
         }
     }
 
@@ -479,7 +498,15 @@ final class PlayerModel: ObservableObject {
     }
 
     func refreshPlaylists() {
-        bridge.playlists { [weak self] list in self?.playlists = list }
+        guard !playlistsLoading else { return }
+        playlistsLoading = true
+        bridge.playlists { [weak self] list in
+            guard let self else { return }
+            self.playlistsLoading = false
+            guard !list.isEmpty else { return }   // Music still loading its library: keep the cached list
+            self.playlistsFresh = true
+            if list != self.playlists { self.playlists = list; PlaylistCache.save(list) }
+        }
     }
 
     // MARK: - Playlist picker (popover with fuzzy search)
@@ -488,7 +515,7 @@ final class PlayerModel: ObservableObject {
             guard showPlaylists, !oldValue else { return }
             playlistQuery = ""
             playlistSelection = playlists.firstIndex(where: isCurrent) ?? 0
-            if playlists.isEmpty { refreshPlaylists() }
+            if !playlistsFresh, running { refreshPlaylists() }
         }
     }
     @Published var playlistQuery = "" {

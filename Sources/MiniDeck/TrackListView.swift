@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct QueueTrack: Identifiable {
+struct QueueTrack: Identifiable, Codable, Equatable {
     let id: Int          // position in the playlist (0-based); unique even if a song repeats
     let trackID: String  // Music persistent ID
     let name: String

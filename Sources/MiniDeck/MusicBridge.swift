@@ -16,7 +16,7 @@ struct TrackInfo: Equatable {
     var isPlaying: Bool { state == "playing" }
 }
 
-struct Playlist: Identifiable, Hashable {
+struct Playlist: Identifiable, Hashable, Codable {
     let id: String   // Music.app persistent ID
     let name: String
 }

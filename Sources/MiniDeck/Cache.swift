@@ -1,0 +1,154 @@
+import AppKit
+import CryptoKit
+
+/// Small on-disk caches in ~/Library/Caches/local.minideck, so things already seen show up
+/// instantly and don't have to be asked of Music (or the internet) again.
+/// Everything here is safe to delete; it's rebuilt as needed.
+enum Cache {
+    static let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("local.minideck", isDirectory: true)
+    /// Disk writes and cleanup run here, off the main thread.
+    static let io = DispatchQueue(label: "minideck.cache", qos: .utility)
+
+    static func dir(_ name: String) -> URL {
+        let d = root.appendingPathComponent(name, isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    /// A file name for any key (playlist IDs and album names can contain anything).
+    static func fileName(_ key: String) -> String {
+        SHA256.hash(data: Data(key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Album art, by artist and album: songs from the same album share one picture.
+enum ArtCache {
+    private static let memory: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>(); c.countLimit = 60; return c
+    }()
+    private static let maxDiskBytes = 50 * 1024 * 1024
+    private static let maxPixels: CGFloat = 600
+
+    /// "" when there's nothing to key on.
+    static func key(artist: String, album: String, name: String) -> String {
+        let a = artist.lowercased().trimmingCharacters(in: .whitespaces)
+        guard !a.isEmpty else { return "" }
+        let al = album.lowercased().trimmingCharacters(in: .whitespaces)
+        return al.isEmpty ? "\(a)||\(name.lowercased())" : "\(a)|\(al)"
+    }
+
+    private static func file(_ key: String) -> URL {
+        Cache.dir("art").appendingPathComponent(Cache.fileName(key) + ".jpg")
+    }
+
+    /// From memory, else from disk (a small JPEG, quick to read). Nil if never seen.
+    static func image(for key: String) -> NSImage? {
+        guard !key.isEmpty else { return nil }
+        if let img = memory.object(forKey: key as NSString) { return img }
+        let url = file(key)
+        guard let img = NSImage(contentsOf: url) else { return nil }
+        memory.setObject(img, forKey: key as NSString)
+        // Touch it, so cleanup removes the least recently used pictures first.
+        Cache.io.async { try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path) }
+        return img
+    }
+
+    /// Keep a picture: in memory now, on disk as a JPEG of at most 600 px (Music's own art can be several MB).
+    static func store(_ img: NSImage, for key: String) {
+        guard !key.isEmpty else { return }
+        memory.setObject(img, forKey: key as NSString)
+        let url = file(key)
+        Cache.io.async {
+            guard let data = jpeg(img) else { return }
+            try? data.write(to: url, options: .atomic)
+            // Keep the small version in memory too, not Music's full-size original.
+            if let small = NSImage(data: data) { memory.setObject(small, forKey: key as NSString) }
+            pruneIfNeeded()
+        }
+    }
+
+    private static func jpeg(_ img: NSImage) -> Data? {
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let scale = min(1, maxPixels / CGFloat(max(cg.width, cg.height)))
+        let w = Int(CGFloat(cg.width) * scale), h = Int(CGFloat(cg.height) * scale)
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let small = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+    }
+
+    private static var writesSincePrune = 0
+    /// Every 20 new pictures, drop the least recently used ones beyond 50 MB.
+    private static func pruneIfNeeded() {
+        writesSincePrune += 1
+        guard writesSincePrune >= 20 else { return }
+        writesSincePrune = 0
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        guard var files = try? fm.contentsOfDirectory(at: Cache.dir("art"), includingPropertiesForKeys: keys)
+        else { return }
+        func info(_ u: URL) -> (Date, Int) {
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            return (v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+        }
+        var total = files.reduce(0) { $0 + info($1).1 }
+        guard total > maxDiskBytes else { return }
+        files.sort { info($0).0 < info($1).0 }   // oldest first
+        for f in files where total > maxDiskBytes {
+            total -= info(f).1
+            try? fm.removeItem(at: f)
+        }
+        Log.write("art cache trimmed to \(total / 1024) KB")
+    }
+}
+
+/// Each playlist's song list, so switching playlists (or starting up) shows it at once.
+enum TrackCache {
+    struct Entry: Codable { let saved: Date; let tracks: [QueueTrack] }
+    private static var memory: [String: Entry] = [:]
+
+    private static func file(_ playlistID: String) -> URL {
+        Cache.dir("tracks").appendingPathComponent(Cache.fileName(playlistID) + ".json")
+    }
+
+    static func load(_ playlistID: String) -> Entry? {
+        guard !playlistID.isEmpty else { return nil }
+        if let e = memory[playlistID] { return e }
+        guard let data = try? Data(contentsOf: file(playlistID)),
+              let e = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
+        memory[playlistID] = e
+        return e
+    }
+
+    static func save(_ playlistID: String, _ tracks: [QueueTrack]) {
+        guard !playlistID.isEmpty else { return }
+        let e = Entry(saved: Date(), tracks: tracks)
+        memory[playlistID] = e
+        let url = file(playlistID)
+        Cache.io.async {
+            if let data = try? JSONEncoder().encode(e) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+}
+
+/// The list of playlists, so the picker works right away at startup.
+enum PlaylistCache {
+    private static var url: URL { Cache.root.appendingPathComponent("playlists.json") }
+
+    static func load() -> [Playlist] {
+        guard let data = try? Data(contentsOf: url),
+              let list = try? JSONDecoder().decode([Playlist].self, from: data) else { return [] }
+        return list
+    }
+
+    static func save(_ list: [Playlist]) {
+        _ = Cache.dir(".")
+        Cache.io.async {
+            if let data = try? JSONEncoder().encode(list) { try? data.write(to: url, options: .atomic) }
+        }
+    }
+}

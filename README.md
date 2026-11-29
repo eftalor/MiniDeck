@@ -54,7 +54,7 @@ Apple Music subscription, AirPlay, EQ and lossless settings all keep working exa
 - Loading indicator while Music wakes up instead of a confusing "Not playing"; pressing play meanwhile plays as soon as it's ready
 - **About MiniDeck** (app menu or right-click) shows the version
 
-**Light on resources**: Music announces song changes itself, so MiniDeck only checks in every few seconds and stops redrawing when it is out of sight.
+**Light on resources**: Music announces song changes itself, so MiniDeck only checks in every few seconds and stops redrawing when it is out of sight. Album art, each playlist's songs and the playlist list are cached (in `~/Library/Caches/local.minideck`, art capped at 50 MB), so things you've seen before show up instantly without asking Music or the internet again.
 
 Everything else lives in the right-click menu.
 
@@ -117,6 +117,7 @@ The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` 
 | `PlayerView.swift` | The SwiftUI player, glass background, playlist picker |
 | `TrackListView.swift` | The optional song list |
 | `main.swift` | The floating borderless panel, app menu and lifecycle |
+| `Cache.swift` | Caches for album art (per album, memory + disk), song lists and the playlist list |
 | `About.swift` | The About window |
 | `Log.swift` | The debug log |
 | `icon/make-icon.swift` | Draws the app icon (`swift icon/make-icon.swift`) |
