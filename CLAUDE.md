@@ -8,8 +8,18 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 - Swift Package Manager. Only the **Command Line Tools** are installed on the dev Mac (no Xcode).
   - SwiftUI's `@State` (and other macro-based property wrappers) **don't compile** there: the macro plugin is
-    missing. Keep view state in the `PlayerModel` ObservableObject and pass `Binding(get:set:)`.
+    missing. Keep view state in ObservableObjects (`PlayerModel`, or `UIState.swift` for fast-changing state)
+    and pass `Binding(get:set:)` or `$object.property`.
   - `@Binding` in an `NSViewRepresentable` works.
+  - `@Observable` is a macro too, so observation is plain `ObservableObject`. Any `@Published` change rebuilds
+    every view watching that object, so state that changes often (hover, progress drag, volume, the playlist
+    picker) lives in small objects in `UIState.swift`, each watched only by the subview that shows it
+    (`WindowButtons`, `ProgressBar`, `VolumeButton`, `PlaylistMenu`). `TrackListView` takes plain values and is
+    used with `.equatable()`. Keep new fast-changing state out of `PlayerModel`'s `@Published` properties.
+- **Strict concurrency is on** (`StrictConcurrency` in `Package.swift`, as warnings) and the build has **zero
+  warnings**: keep it that way. `PlayerModel`, `AppDelegate` and `About` are `@MainActor`. MusicBridge parses
+  script results into `Sendable` values on its queue and calls `@MainActor @Sendable` completions on main.
+  Main-queue callbacks (Timer, NotificationCenter with `queue: .main`) use `MainActor.assumeIsolated`.
 - `swift build` is a quick compile check. `./build.sh` makes the real app: arm64 and x86_64 built separately
   (`--scratch-path .build-arm64` / `.build-x86`), joined with `lipo`, ad-hoc signed, bundle id `local.minideck`,
   version from `VERSION`. It leaves `MiniDeck.app` and `dist/MiniDeck.zip`; `--install` copies to `~/Applications`.
@@ -67,8 +77,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     `placing` stops saves while code moves the window.
   - **Spaces (both modes, user's choice):** `collectionBehavior = []`, so the panel stays on the Space it opened on
     and never shows over full-screen apps. Before 2026-11-29 it was `[.canJoinAllSpaces, .fullScreenAuxiliary]`.
-- `TrackListView.swift`: the song list. `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion
-  tracking, placement. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+- `UIState.swift`: `Observed<T>`, `VolumeState`, `PlaylistPicker` (query, selection, and the fuzzy-filtered
+  list, recomputed only when the query or the playlists change).
+- `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song). `main.swift`: the
+  borderless non-activating `NSPanel`, app menu, occlusion tracking, placement. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
   - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
@@ -117,8 +129,11 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     marquee's 2 s hold.
 - Mode switch without clicking: `click menu item "Controls Only / Full Player" of menu 1 of menu bar item
   "MiniDeck" of menu bar 1` of process "MiniDeck". Saved spots: `defaults read local.minideck` (`*TopLeft`).
-- Synthetic clicks and typing with CGEvent work. Check that MiniDeck is the front app before typing, so keystrokes
-  can't land in another app. Universal Control can take the mouse away.
+- Synthetic clicks and typing with CGEvent work when posted to `.cgSessionEventTap` (on 2026-12-09
+  `.cghidEventTap` didn't move the pointer). With "Always on top" off, the terminal can cover the player and eat
+  the clicks: `open /Applications/MiniDeck.app` (Dock reopen) brings it forward first. Check that MiniDeck is the
+  front app before typing, so keystrokes can't land in another app. Universal Control, or the user, can take the
+  mouse away: check `CGEvent(source: nil)!.location` if a hover doesn't show.
 - Opening the About panel via System Events: `click menu item "About MiniDeck" of menu 1 of menu bar item "MiniDeck"
   of menu bar 1` of process "MiniDeck".
 - Most behaviour is visible in `~/Library/Logs/MiniDeck.log`: status lines, notifications, `resume: queue|single`.

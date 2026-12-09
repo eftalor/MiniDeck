@@ -1,7 +1,7 @@
 import AppKit
 
 /// The standard About window, with the version and a link to the project.
-enum About {
+@MainActor enum About {
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
     }
@@ -17,7 +17,7 @@ enum About {
         let centered = NSMutableParagraphStyle(); centered.alignment = .center
         credits.addAttribute(.paragraphStyle, value: centered, range: NSRange(location: 0, length: credits.length))
         // The player is a non-activating panel, so bring MiniDeck forward for the About window.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationVersion: "Version \(version)",
             .version: "",               // hide the "(build)" part; it's the same number
@@ -26,6 +26,6 @@ enum About {
     }
 
     /// Menu items need an object target; this one forwards to `show()`.
-    final class Target: NSObject { @objc func show() { About.show() } }
+    @MainActor final class Target: NSObject { @objc func show() { About.show() } }
     static let target = Target()
 }

@@ -1,0 +1,70 @@
+import Foundation
+
+// Small observable pieces kept apart from PlayerModel. With ObservableObject, any change to
+// any @Published property rebuilds every view that watches the object. These change often
+// (on every mouse move, hover or scroll step), so each is watched only by the view showing it.
+// (Plain ObservableObjects: the @Observable macro doesn't build with the Command Line Tools.)
+
+/// One value, for state like a hover or a drag.
+@MainActor final class Observed<Value>: ObservableObject {
+    @Published var value: Value
+    init(_ value: Value) { self.value = value }
+}
+
+/// Music's volume as shown in the player, and whether its slider is open.
+@MainActor final class VolumeState: ObservableObject {
+    @Published var level: Double = 50
+    @Published var showPopover = false
+}
+
+/// The playlist picker popover: the playlists, the search, and the highlighted row.
+@MainActor final class PlaylistPicker: ObservableObject {
+    struct Match: Identifiable {
+        let playlist: Playlist
+        /// Positions of the letters the search matched, in the playlist's name.
+        let hits: [Int]
+        var id: String { playlist.id }
+    }
+
+    @Published var isOpen = false {
+        didSet { if isOpen, !oldValue { onOpen?() } }
+    }
+    @Published var playlists: [Playlist] {
+        didSet { refilter() }
+    }
+    @Published var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            selection = 0
+            refilter()
+        }
+    }
+    @Published var selection = 0
+    /// Playlists matching `query`, best first. Recomputed only when the query or the list changes.
+    @Published private(set) var filtered: [Match] = []
+    /// Set by the model: runs each time the popover opens.
+    var onOpen: (() -> Void)?
+
+    init(playlists: [Playlist]) {
+        self.playlists = playlists
+        refilter()
+    }
+
+    var selected: Playlist? {
+        filtered.indices.contains(selection) ? filtered[selection].playlist : nil
+    }
+
+    func move(_ d: Int) {
+        guard !filtered.isEmpty else { return }
+        selection = max(0, min(filtered.count - 1, selection + d))
+    }
+
+    private func refilter() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { filtered = playlists.map { Match(playlist: $0, hits: []) }; return }
+        filtered = playlists.enumerated()
+            .compactMap { i, p in Fuzzy.match(q, p.name).map { (i, p, $0.score, $0.hits) } }
+            .sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.0 < $1.0 }
+            .map { Match(playlist: $0.1, hits: $0.3) }
+    }
+}

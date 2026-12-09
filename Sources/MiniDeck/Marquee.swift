@@ -75,6 +75,16 @@ final class MarqueeView: DragAreaView {
     }
 
     @objc private func displayOptionsChanged() { configure() }
+
+    // VoiceOver: the text is drawn by a layer, so describe it here. Pressing it toggles the mode,
+    // like a double-click.
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func accessibilityLabel() -> String? {
+        content.detail.isEmpty ? content.title : "\(content.title), \(content.detail)"
+    }
+    override func accessibilityHelp() -> String? { "Shows the full player" }
+    override func accessibilityPerformPress() -> Bool { onDoubleClick?(); return onDoubleClick != nil }
     override func layout() { super.layout(); configure() }
     override func viewDidChangeEffectiveAppearance() { key = ""; configure() }
     override func viewDidChangeBackingProperties() { key = ""; configure() }

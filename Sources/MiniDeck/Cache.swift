@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 
 /// Small on-disk caches in ~/Library/Caches/local.minideck, so things already seen show up
 /// instantly and don't have to be asked of Music (or the internet) again.
@@ -24,7 +25,8 @@ enum Cache {
 
 /// Album art, by artist and album: songs from the same album share one picture.
 enum ArtCache {
-    private static let memory: NSCache<NSString, NSImage> = {
+    /// NSCache is thread-safe; it's used from main and from `Cache.io`.
+    nonisolated(unsafe) private static let memory: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>(); c.countLimit = 60; return c
     }()
     private static let maxDiskBytes = 50 * 1024 * 1024
@@ -54,22 +56,24 @@ enum ArtCache {
         return img
     }
 
-    /// Keep a picture: in memory now, on disk as a JPEG of at most 600 px (Music's own art can be several MB).
-    static func store(_ img: NSImage, for key: String) {
+    /// Keep a picture: `image` in memory now, and `data` (the image file it came from) on disk as
+    /// a JPEG of at most 600 px (Music's own art can be several MB).
+    @MainActor static func store(_ data: Data, image: NSImage, for key: String) {
         guard !key.isEmpty else { return }
-        memory.setObject(img, forKey: key as NSString)
+        memory.setObject(image, forKey: key as NSString)
         let url = file(key)
         Cache.io.async {
-            guard let data = jpeg(img) else { return }
-            try? data.write(to: url, options: .atomic)
+            guard let jpg = jpeg(data) else { return }
+            try? jpg.write(to: url, options: .atomic)
             // Keep the small version in memory too, not Music's full-size original.
-            if let small = NSImage(data: data) { memory.setObject(small, forKey: key as NSString) }
+            if let small = NSImage(data: jpg) { memory.setObject(small, forKey: key as NSString) }
             pruneIfNeeded()
         }
     }
 
-    private static func jpeg(_ img: NSImage) -> Data? {
-        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+    private static func jpeg(_ data: Data) -> Data? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let scale = min(1, maxPixels / CGFloat(max(cg.width, cg.height)))
         let w = Int(CGFloat(cg.width) * scale), h = Int(CGFloat(cg.height) * scale)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
@@ -81,7 +85,8 @@ enum ArtCache {
         return NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
     }
 
-    private static var writesSincePrune = 0
+    /// Only used on `Cache.io`.
+    nonisolated(unsafe) private static var writesSincePrune = 0
     /// Every 20 new pictures, drop the least recently used ones beyond 50 MB.
     private static func pruneIfNeeded() {
         writesSincePrune += 1
@@ -107,7 +112,7 @@ enum ArtCache {
 }
 
 /// Each playlist's song list, so switching playlists (or starting up) shows it at once.
-enum TrackCache {
+@MainActor enum TrackCache {
     struct Entry: Codable { let saved: Date; let tracks: [QueueTrack] }
     private static var memory: [String: Entry] = [:]
 

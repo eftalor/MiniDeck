@@ -5,7 +5,7 @@ final class PlayerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var panel: PlayerPanel!
     let model = PlayerModel()
 
@@ -68,8 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main
         ) { [weak self] _ in
-            guard let self else { return }
-            self.model.windowVisible = self.panel.occlusionState.contains(.visible)
+            MainActor.assumeIsolated {   // delivered on the main queue
+                guard let self else { return }
+                self.model.windowVisible = self.panel.occlusionState.contains(.visible)
+            }
         }
         model.start()
     }

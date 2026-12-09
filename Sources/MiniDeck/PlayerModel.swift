@@ -1,15 +1,19 @@
 import AppKit
 import Combine
 
-final class PlayerModel: ObservableObject {
+/// Everything runs on the main thread: MusicBridge and the caches call back there.
+@MainActor final class PlayerModel: ObservableObject {
     @Published var info = TrackInfo()
     @Published var artwork: NSImage?
-    @Published var playlists: [Playlist] = PlaylistCache.load()   // refreshed from Music once per launch
+    /// The playlist picker and its list (refreshed from Music once per launch). Kept out of this
+    /// object so hovering and typing in the picker don't rebuild the whole player.
+    let picker = PlaylistPicker(playlists: PlaylistCache.load())
     private var playlistsFresh = false
     private var playlistsLoading = false
     @Published var running = false
     @Published var errorText = ""
-    @Published var hoverWindowButtons = false
+    /// The pointer is over the close and minimize buttons (only those buttons watch it).
+    let windowButtonsHover = Observed(false)
     /// Non-nil while starting Music or restoring the last song; the view shows a spinner.
     @Published var loadingText: String? {
         didSet {
@@ -62,8 +66,8 @@ final class PlayerModel: ObservableObject {
             guard compact != oldValue else { return }
             UserDefaults.standard.set(compact, forKey: "compact")
             // Popovers anchored to a view that's about to vanish: close them first.
-            showVolume = false
-            showPlaylists = false
+            vol.showPopover = false
+            picker.isOpen = false
             onCompactChange?()
         }
     }
@@ -72,8 +76,12 @@ final class PlayerModel: ObservableObject {
     @Published var stripHeight: CGFloat = 24
 
     // MARK: - Volume (Music's own, not the Mac's)
-    @Published var volume: Double = 50
-    @Published var showVolume = false
+    /// Watched only by the volume button, so scrolling or dragging the slider doesn't rebuild the player.
+    let vol = VolumeState()
+    var volume: Double {
+        get { vol.level }
+        set { vol.level = newValue }
+    }
     private var volumeKnown = false
     private var volumeHoldUntil = Date.distantPast
     private var volumeSendScheduled = false
@@ -124,8 +132,8 @@ final class PlayerModel: ObservableObject {
     }
     /// When `info.position` was last read, so the bar can move smoothly between polls.
     @Published var positionStamp = Date()
-    /// Set while the user drags the progress bar (0...1).
-    @Published var dragFraction: Double?
+    /// Set while the user drags the progress bar (0...1). Only the progress bar watches it.
+    let progressDrag = Observed<Double?>(nil)
 
     /// Position now, counting time played since the last poll.
     func livePosition(at now: Date) -> Double {
@@ -183,7 +191,7 @@ final class PlayerModel: ObservableObject {
     /// Remember the playlist, song and position (also saved every 10 s while playing,
     /// in case MiniDeck doesn't quit cleanly).
     func saveResumePoint() {
-        guard running, !info.trackID.isEmpty, info.state != "stopped", !resumePending else { return }
+        guard running, !info.trackID.isEmpty, info.state != .stopped, !resumePending else { return }
         lastResumeSave = Date()
         UserDefaults.standard.set(["track": info.trackID, "playlist": info.playlistID,
                                    "playlistName": info.playlist,
@@ -244,7 +252,7 @@ final class PlayerModel: ObservableObject {
     private func showSavedSong() {
         guard let r = UserDefaults.standard.dictionary(forKey: "resume") else { return }
         var t = TrackInfo()
-        t.state = "paused"
+        t.state = .paused
         t.trackID = r["track"] as? String ?? ""
         t.playlistID = r["playlist"] as? String ?? ""
         t.playlist = r["playlistName"] as? String ?? ""
@@ -270,13 +278,20 @@ final class PlayerModel: ObservableObject {
     /// Run `action` once Music is running, starting Music hidden first if needed.
     /// (A plain AppleScript command would start Music with its window in front.)
     func withMusic(_ action: @escaping () -> Void) {
-        if bridge.isMusicRunning { action(); return }
+        if bridge.isMusicRunning, !launching { action(); return }
         launchMusicHidden(then: action)
     }
 
+    /// Actions waiting for Music to answer; all run, in order, once it does.
+    private var afterLaunch: [() -> Void] = []
+
     func launchMusicHidden(then action: (() -> Void)? = nil) {
-        guard !launching,
-              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MusicBridge.bundleID) else { return }
+        if let action { afterLaunch.append(action) }
+        guard !launching else { return }   // already starting: the action runs when it's up
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MusicBridge.bundleID) else {
+            afterLaunch = []
+            return
+        }
         launching = true
         Log.write("starting Music hidden")
         let c = NSWorkspace.OpenConfiguration()
@@ -284,14 +299,18 @@ final class PlayerModel: ObservableObject {
         c.hides = true
         c.addsToRecentItems = false
         if loadingText == nil { loadingText = "Starting Music…" }
-        NSWorkspace.shared.openApplication(at: url, configuration: c) { _, error in
-            DispatchQueue.main.async { [weak self] in
+        NSWorkspace.shared.openApplication(at: url, configuration: c) { [weak self] _, error in
+            let model = self   // a constant, so the main-thread closure can capture it
+            DispatchQueue.main.async {
                 if let error { Log.write("couldn't start Music: \(error)") }
-                self?.waitUntilMusicAnswers(tries: 30) {
-                    self?.launching = false
-                    if self?.loadingText == "Starting Music…" { self?.loadingText = nil }
-                    self?.poll()
-                    action?()
+                model?.waitUntilMusicAnswers(tries: 30) {
+                    guard let self = model else { return }
+                    self.launching = false
+                    if self.loadingText == "Starting Music…" { self.loadingText = nil }
+                    self.poll()
+                    let waiting = self.afterLaunch
+                    self.afterLaunch = []
+                    waiting.forEach { $0() }
                 }
             }
         }
@@ -335,7 +354,10 @@ final class PlayerModel: ObservableObject {
             loadingText = nil   // Music stays closed until you press play
         }
         poll()
-        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+        // The timer and the observer below are on the main run loop / queue.
+        let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
         t.tolerance = 0.5   // let macOS batch the wake-ups
         RunLoop.main.add(t, forMode: .common)
         timer = t
@@ -343,30 +365,46 @@ final class PlayerModel: ObservableObject {
         DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.Music.playerInfo"), object: nil, queue: .main
         ) { [weak self] note in
-            self?.apply(note.userInfo ?? [:])
-            self?.poll()
+            let info = PlayerInfo(note.userInfo ?? [:])
+            MainActor.assumeIsolated {
+                self?.apply(info)
+                self?.poll()
+            }
         }
     }
 
     /// Music.app's own broadcast carries the track details, so the display
     /// updates even when AppleScript is slow or failing.
-    private func apply(_ u: [AnyHashable: Any]) {
+    /// The fields MiniDeck uses from Music's `com.apple.Music.playerInfo` notification.
+    private struct PlayerInfo: Sendable {
+        var state, name, artist, album: String?
+        var duration: Double?   // seconds
+        init(_ u: [AnyHashable: Any]) {
+            state = u["Player State"] as? String
+            name = u["Name"] as? String
+            artist = u["Artist"] as? String
+            album = u["Album"] as? String
+            if let ms = u["Total Time"] as? Double { duration = ms / 1000 }
+            else if let ms = u["Total Time"] as? Int { duration = Double(ms) / 1000 }
+        }
+    }
+
+    private func apply(_ u: PlayerInfo) {
         // While starting or resuming, Music announces in-between states (a "stopped" as it
         // opens, then the muted play/pause of the resume). Keep the saved song on screen;
         // the status check after the resume shows the real state.
         if loadingText != nil {
-            Log.write("notification ignored while starting: \(u["Player State"] ?? "") \(u["Name"] ?? "")")
+            Log.write("notification ignored while starting: \(u.state ?? "") \(u.name ?? "")")
             return
         }
         var new = info
-        if let st = u["Player State"] as? String { new.state = st.lowercased() }
-        if new.state == "stopped" { new = TrackInfo(); new.shuffle = info.shuffle }
+        if let st = u.state { new.state = PlayerState(music: st) }
+        if new.state == .stopped { new = TrackInfo(); new.shuffle = info.shuffle }
         else {
-            if let v = u["Name"] as? String, v != new.name { new.name = v; new.position = 0 }
-            if let v = u["Artist"] as? String { new.artist = v }
-            if let v = u["Album"] as? String { new.album = v }
-            if let ms = u["Total Time"] as? Double { new.duration = ms / 1000 }
-            else if let ms = u["Total Time"] as? Int { new.duration = Double(ms) / 1000 }
+            if let v = u.name, v != new.name { new.name = v; new.position = 0 }
+            if let v = u.artist { new.artist = v }
+            if let v = u.album { new.album = v }
+            if let d = u.duration { new.duration = d }
         }
         Log.write("notification: \(new.state) \(new.name)")
         update(with: new)
@@ -383,7 +421,7 @@ final class PlayerModel: ObservableObject {
         if Date() < holdStateUntil, merged.trackID == info.trackID {
             merged.state = info.state; merged.position = info.position
         }
-        if merged.playlist.isEmpty, merged.state != "stopped" {
+        if merged.playlist.isEmpty, merged.state != .stopped {
             merged.playlist = info.playlist; merged.playlistID = info.playlistID
         }
         if info != merged { info = merged; positionStamp = Date() }
@@ -394,10 +432,11 @@ final class PlayerModel: ObservableObject {
         if let cached = ArtCache.image(for: key) { artwork = cached; Log.write("art: cache"); return }   // no request at all
         artwork = nil
         guard !key.isEmpty else { return }
-        bridge.artwork { [weak self] img in
+        bridge.artwork { [weak self] data in
             guard let self, self.artTrackID == key else { return }
-            if let img { self.artwork = img; ArtCache.store(img, for: key); Log.write("art: from Music") }
-            else { self.fetchOnlineArtwork(for: merged) }
+            if let data, let img = NSImage(data: data) {
+                self.artwork = img; ArtCache.store(data, image: img, for: key); Log.write("art: from Music")
+            } else { self.fetchOnlineArtwork(for: merged) }
         }
     }
 
@@ -449,7 +488,8 @@ final class PlayerModel: ObservableObject {
         ]
         guard let url = c.url else { return }
         let id = artKey(t)
-        URLSession.shared.dataTask(with: url) { data, _, error in
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+            let model = self   // a constant, so the closures below can capture it
             guard let data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let first = (obj["results"] as? [[String: Any]])?.first,
@@ -457,11 +497,12 @@ final class PlayerModel: ObservableObject {
                   let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
             else { Log.write("online artwork: no match for \(t.artist) / \(t.album) \(error.map { "\($0)" } ?? "")"); return }
             URLSession.shared.dataTask(with: big) { d, _, _ in
-                guard let d, let img = NSImage(data: d) else { return }
-                DispatchQueue.main.async { [weak self] in
-                    ArtCache.store(img, for: id)
+                guard let d, !d.isEmpty else { return }
+                DispatchQueue.main.async {
+                    guard let img = NSImage(data: d) else { return }
+                    ArtCache.store(d, image: img, for: id)
                     Log.write("art: online")
-                    if self?.artTrackID == id { self?.artwork = img }
+                    if model?.artTrackID == id { model?.artwork = img }
                 }
             }.resume()
         }.resume()
@@ -509,7 +550,7 @@ final class PlayerModel: ObservableObject {
     }
 
     func isCurrent(_ p: Playlist) -> Bool {
-        info.playlistID.isEmpty ? p.name == info.playlist : p.id == info.playlistID
+        p.isCurrent(id: info.playlistID, name: info.playlist)
     }
 
     func refreshPlaylists() {
@@ -520,58 +561,39 @@ final class PlayerModel: ObservableObject {
             self.playlistsLoading = false
             guard !list.isEmpty else { return }   // Music still loading its library: keep the cached list
             self.playlistsFresh = true
-            if list != self.playlists { self.playlists = list; PlaylistCache.save(list) }
+            if list != self.picker.playlists { self.picker.playlists = list; PlaylistCache.save(list) }
         }
     }
 
-    // MARK: - Playlist picker (popover with fuzzy search)
-    @Published var showPlaylists = false {
-        didSet {
-            guard showPlaylists, !oldValue else { return }
-            playlistQuery = ""
-            playlistSelection = playlists.firstIndex(where: isCurrent) ?? 0
-            if !playlistsFresh, running { refreshPlaylists() }
-        }
-    }
-    @Published var playlistQuery = "" {
-        didSet { if playlistQuery != oldValue { playlistSelection = 0 } }
-    }
-    @Published var playlistSelection = 0
+    // MARK: - Playlist picker (popover with fuzzy search; its state is in `picker`)
 
-    /// Playlists matching the query, best first, with the matched letter positions.
-    var filteredPlaylists: [(playlist: Playlist, hits: [Int])] {
-        let q = playlistQuery.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { return playlists.map { ($0, []) } }
-        return playlists.enumerated()
-            .compactMap { i, p in Fuzzy.match(q, p.name).map { (i, p, $0.score, $0.hits) } }
-            .sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.0 < $1.0 }
-            .map { ($0.1, $0.3) }
+    init() {
+        picker.onOpen = { [weak self] in self?.pickerOpened() }
     }
 
-    func movePlaylistSelection(_ d: Int) {
-        let n = filteredPlaylists.count
-        guard n > 0 else { return }
-        playlistSelection = max(0, min(n - 1, playlistSelection + d))
+    private func pickerOpened() {
+        picker.query = ""
+        picker.selection = picker.filtered.firstIndex { isCurrent($0.playlist) } ?? 0
+        if !playlistsFresh, running { refreshPlaylists() }
     }
 
+    /// Play `p`, or the picker's highlighted playlist.
     func choosePlaylist(_ p: Playlist? = nil) {
-        let list = filteredPlaylists
-        guard let pick = p ?? (list.indices.contains(playlistSelection) ? list[playlistSelection].playlist : nil)
-        else { return }
-        showPlaylists = false
-        if !isCurrent(pick) || info.state != "playing" { play(pick) }
+        guard let pick = p ?? picker.selected else { return }
+        picker.isOpen = false
+        if !isCurrent(pick) || !info.isPlaying { play(pick) }
     }
 
     func playPause() {
         if loadingText != nil {
             // Loading (starting Music, resuming, or a song from the list): remember the press.
             playAfterLoading.toggle()
-            info.state = playAfterLoading ? "playing" : "paused"
+            info.state = playAfterLoading ? .playing : .paused
             return
         }
         let starting = !info.isPlaying
         info.position = livePosition(at: Date()); positionStamp = Date()
-        info.state = info.isPlaying ? "paused" : "playing"   // instant feedback
+        info.state = info.isPlaying ? .paused : .playing   // instant feedback
         holdStateUntil = Date().addingTimeInterval(1.5)
         withMusic { [weak self] in
             guard let self else { return }
@@ -619,13 +641,20 @@ final class PlayerModel: ObservableObject {
 
 /// Small fuzzy matcher: the query's letters must appear in order; runs of letters and
 /// letters at the start of words score higher. Case and accents are ignored.
+/// `hits` are positions in `text` itself (its Characters), ready for highlighting.
 enum Fuzzy {
+    private static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
     static func match(_ query: String, _ text: String) -> (score: Int, hits: [Int])? {
-        let fold: (String) -> [Character] = {
-            Array($0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil))
+        let q = Array(fold(query)).filter { $0 != " " }
+        // Fold one letter at a time: folding can change the length ("ß" becomes "ss",
+        // "ﬁ" becomes "fi"), so remember which letter of `text` each folded letter came from.
+        var t: [Character] = [], origin: [Int] = []
+        for (i, c) in text.enumerated() {
+            for f in fold(String(c)) { t.append(f); origin.append(i) }
         }
-        let q = fold(query).filter { $0 != " " }
-        let t = fold(text)
         guard !q.isEmpty, q.count <= t.count else { return q.isEmpty ? (0, []) : nil }
         // Try every start position for the first letter, keep the best scoring walk.
         var best: (Int, [Int])?
@@ -656,7 +685,11 @@ enum Fuzzy {
             score -= t.count / 10   // a little bonus for shorter names
             if best == nil || score > best!.0 { best = (score, hits) }
         }
-        return best.map { (score: $0.0, hits: $0.1) }
+        // Back to positions in `text`; two folded letters can share one ("ss" from "ß").
+        return best.map { b in
+            var seen = Set<Int>()
+            return (score: b.0, hits: b.1.map { origin[$0] }.filter { seen.insert($0).inserted })
+        }
     }
 
     private static func isWordStart(_ t: [Character], _ i: Int) -> Bool {

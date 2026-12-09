@@ -1,7 +1,13 @@
 import AppKit
 
-struct TrackInfo: Equatable {
-    var state = "stopped"
+/// Music's player state. Music also reports "fast forwarding" and "rewinding"; those count as paused.
+enum PlayerState: String, Sendable {
+    case playing, paused, stopped
+    init(music s: String) { self = PlayerState(rawValue: s.lowercased()) ?? .paused }
+}
+
+struct TrackInfo: Equatable, Sendable {
+    var state = PlayerState.stopped
     var name = ""
     var artist = ""
     var album = ""
@@ -13,23 +19,31 @@ struct TrackInfo: Equatable {
     var shuffle = false
     /// Music's own volume, 0...100 (-1 when unknown).
     var volume = -1
-    var isPlaying: Bool { state == "playing" }
+    var isPlaying: Bool { state == .playing }
 }
 
-struct Playlist: Identifiable, Hashable, Codable {
+struct Playlist: Identifiable, Hashable, Codable, Sendable {
     let id: String   // Music.app persistent ID
     let name: String
+
+    /// Is this the playlist Music says is playing? Matched by name when Music gave no ID.
+    func isCurrent(id: String, name current: String) -> Bool {
+        id.isEmpty ? name == current : self.id == id
+    }
 }
 
 /// Talks to Music.app through AppleScript. All scripts run on one serial queue
 /// (NSAppleScript is not safe to run concurrently).
-final class MusicBridge {
+///
+/// `@unchecked Sendable`: `cache` and `unresponsive` are only touched on `queue`, and
+/// `onResponsiveChange` is set once at startup and only called on the main thread.
+final class MusicBridge: @unchecked Sendable {
     static let bundleID = "com.apple.Music"
     private let queue = DispatchQueue(label: "minideck.applescript")
     private var cache: [String: NSAppleScript] = [:]
     /// Called (on main) with true when Music stops answering in time, false when it answers again.
     /// Music stops answering while it shows a message (for example about its volume being at 0).
-    var onResponsiveChange: ((Bool) -> Void)?
+    var onResponsiveChange: (@MainActor @Sendable (Bool) -> Void)?
     private var unresponsive = false
 
     var isMusicRunning: Bool {
@@ -51,16 +65,25 @@ final class MusicBridge {
         if timedOut != unresponsive, err == nil || timedOut {
             unresponsive = timedOut
             Log.write(timedOut ? "Music isn't answering (timed out)" : "Music answers again")
-            DispatchQueue.main.async { self.onResponsiveChange?(!timedOut) }
+            let callback = onResponsiveChange
+            DispatchQueue.main.async { callback?(!timedOut) }
         }
         if let err { Log.write("AppleScript error: \(err)"); return nil }
         return result
     }
 
-    func run(_ source: String, completion: ((NSAppleEventDescriptor?) -> Void)? = nil) {
+    /// Runs a script without waiting for its result.
+    func run(_ source: String) {
+        queue.async { _ = self.execute(source) }
+    }
+
+    /// Runs a script, turns its result into plain values on the script queue, and hands
+    /// them to `completion` on the main thread.
+    private func run<T: Sendable>(_ source: String, parse: @escaping @Sendable (NSAppleEventDescriptor?) -> T,
+                                  then completion: @escaping @MainActor @Sendable (T) -> Void) {
         queue.async {
-            let r = self.execute(source)
-            if let completion { DispatchQueue.main.async { completion(r) } }
+            let value = parse(self.execute(source))
+            DispatchQueue.main.async { completion(value) }
         }
     }
 
@@ -97,7 +120,8 @@ final class MusicBridge {
     end timeout
     """
 
-    private static var lastRawLog = Date.distantPast
+    /// Only used on `queue` (status results are parsed there).
+    nonisolated(unsafe) private static var lastRawLog = Date.distantPast
     static func logRawOccasionally(_ raw: String) {
         guard Date().timeIntervalSince(lastRawLog) > 60 else { return }
         lastRawLog = Date()
@@ -105,25 +129,26 @@ final class MusicBridge {
     }
 
     /// nil means the script failed (see the log); keep the last known state then.
-    func status(_ done: @escaping (TrackInfo?) -> Void) {
-        run(Self.statusScript) { d in
+    func status(_ done: @escaping @MainActor @Sendable (TrackInfo?) -> Void) {
+        run(Self.statusScript, parse: { d -> TrackInfo? in
             var info = TrackInfo()
-            guard let s = d?.stringValue else { done(nil); return }
+            guard let s = d?.stringValue else { return nil }
             MusicBridge.logRawOccasionally(s)
             let f = s.components(separatedBy: "\u{1F}")
             func num(_ i: Int) -> Double { i < f.count ? Double(f[i].replacingOccurrences(of: ",", with: ".")) ?? 0 : 0 }
             func str(_ i: Int) -> String { i < f.count ? f[i] : "" }
-            info.state = str(0)
+            info.state = PlayerState(music: str(0))
             info.shuffle = str(1) == "true"
             info.name = str(2); info.artist = str(3); info.album = str(4)
             info.duration = num(5) / 1000; info.position = num(6) / 1000
             info.trackID = str(7); info.playlist = str(8); info.playlistID = str(9)
             info.volume = Int(str(10)) ?? -1
-            done(info)
-        }
+            return info
+        }, then: done)
     }
 
-    func artwork(_ done: @escaping (NSImage?) -> Void) {
+    /// The current song's cover as image file data (nil if it has none).
+    func artwork(_ done: @escaping @MainActor @Sendable (Data?) -> Void) {
         run("""
         with timeout of 5 seconds
         tell application "Music"
@@ -135,13 +160,13 @@ final class MusicBridge {
             end try
         end tell
         end timeout
-        """) { d in
-            guard let data = d?.data, !data.isEmpty else { done(nil); return }
-            done(NSImage(data: data))
-        }
+        """, parse: { d in
+            guard let data = d?.data, !data.isEmpty else { return nil }
+            return data
+        }, then: done)
     }
 
-    func playlists(_ done: @escaping ([Playlist]) -> Void) {
+    func playlists(_ done: @escaping @MainActor @Sendable ([Playlist]) -> Void) {
         run("""
         with timeout of 15 seconds
         tell application "Music"
@@ -152,18 +177,20 @@ final class MusicBridge {
             return mdOut
         end tell
         end timeout
-        """) { d in
+        """, parse: { d in
             let rows = (d?.stringValue ?? "").components(separatedBy: "\u{1E}")
-            done(rows.compactMap { row in
+            return rows.compactMap { row -> Playlist? in
                 let parts = row.components(separatedBy: "\u{1F}")
                 guard parts.count == 2, !parts[0].isEmpty else { return nil }
                 return Playlist(id: parts[0], name: parts[1])
-            })
-        }
+            }
+        }, then: done)
     }
 
     /// Every song in the current playlist, in playlist order: one request per field.
-    func tracks(_ done: @escaping ((playlistID: String, tracks: [QueueTrack])?) -> Void) {
+    struct TrackList: Sendable { let playlistID: String; let tracks: [QueueTrack] }
+
+    func tracks(_ done: @escaping @MainActor @Sendable (TrackList?) -> Void) {
         run("""
         with timeout of 20 seconds
         tell application "Music"
@@ -177,20 +204,20 @@ final class MusicBridge {
             return mdPid & (character id 29) & mdIds & (character id 29) & mdNames & (character id 29) & mdArtists
         end tell
         end timeout
-        """) { d in
-            guard let s = d?.stringValue else { done(nil); return }
+        """, parse: { d -> TrackList? in
+            guard let s = d?.stringValue else { return nil }
             let parts = s.components(separatedBy: "\u{1D}")
-            guard parts.count == 4 else { done(nil); return }
+            guard parts.count == 4 else { return nil }
             let ids = parts[1].components(separatedBy: "\u{1E}")
             let names = parts[2].components(separatedBy: "\u{1E}")
             let artists = parts[3].components(separatedBy: "\u{1E}")
             guard !parts[1].isEmpty, ids.count == names.count, ids.count == artists.count else {
-                done((parts[0], [])); return
+                return TrackList(playlistID: parts[0], tracks: [])
             }
-            done((parts[0], ids.indices.map {
+            return TrackList(playlistID: parts[0], tracks: ids.indices.map {
                 QueueTrack(id: $0, trackID: ids[$0], name: names[$0], artist: artists[$0])
-            }))
-        }
+            })
+        }, then: done)
     }
 
     /// Helper for scripts that wait on Music: the current song's ID, or "" while loading.
@@ -215,7 +242,7 @@ final class MusicBridge {
     /// If that takes too long, fall back to the single song.
     /// Result: "queue" (playlist queued), "single" (fallback) or "failed".
     func cue(trackID: String, playlistID: String, position: Double, thenPlay: Bool,
-             done: @escaping (String) -> Void) {
+             done: @escaping @MainActor @Sendable (String) -> Void) {
         let t = trackID.filter { $0.isHexDigit }, p = playlistID.filter { $0.isHexDigit }
         let pos = position.isFinite ? max(0, Int(position)) : 0
         let walk = p.isEmpty ? "" : """
@@ -281,7 +308,7 @@ final class MusicBridge {
             return mdResult
         end tell
         end timeout
-        """) { d in done(d?.stringValue ?? "failed") }
+        """, parse: { $0?.stringValue ?? "failed" }, then: done)
     }
 
     // MARK: - Commands
