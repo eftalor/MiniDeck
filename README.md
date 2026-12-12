@@ -56,6 +56,7 @@ Apple Music subscription, AirPlay, EQ and lossless settings all keep working exa
 - **Liquid Glass** background on macOS 26 (clear or frosted), or the classic dark blur — one-click toggle next to the pin
 - Built-in close / minimize buttons, Dock icon, ⌘Q
 - Remembers its position
+- Works with **VoiceOver**: every button is named, the song position and volume can be adjusted, and songs and playlists can be played from the list
 
 **Lifecycle**
 - Starts Music **hidden in the background** — you never have to see the big window

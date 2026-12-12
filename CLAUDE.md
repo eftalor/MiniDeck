@@ -2,7 +2,7 @@
 
 A floating mini player for Apple Music on macOS that controls Music.app through AppleScript and Apple Events.
 User-facing docs are in `README.md`. This file covers how to build, test and release, and the traps found so far
-(up to 0.31, 2026-11-29).
+(up to 0.33, 2026-12-09).
 
 ## Build
 
