@@ -2,7 +2,7 @@
 
 A floating mini player for Apple Music on macOS that controls Music.app through AppleScript and Apple Events.
 User-facing docs are in `README.md`. This file covers how to build, test and release, and the traps found so far
-(up to 0.33, 2026-12-09).
+(up to 0.34, 2026-12-14).
 
 ## Build
 
@@ -41,6 +41,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - `paths-ignore` skips docs, `*.md` and `VERSION`.
 - `rerun-once.yml` re-runs a failed Build once (macOS arm64 runners sometimes aren't available:
   "job was not acquired by Runner").
+  On 2026-12-14 the v0.34 tag build got no runner three times (cancelled after 15 min, 0 steps), re-runs included,
+  while a fresh `gh workflow run build.yml --ref v0.34` got one at once and published the release.
 - Pushing workflow files needs the gh token's `workflow` scope (`gh auth refresh -h github.com -s workflow`). The
   repo's credential helper is reset to only `!gh auth git-credential`, because a global osxkeychain helper held a
   stale token.
