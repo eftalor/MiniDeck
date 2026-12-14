@@ -92,7 +92,7 @@ struct PlayerView: View {
                         .foregroundStyle(Color.orange).frame(width: 20, height: h)
                 }
                 .buttonStyle(.plain)
-                .help("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                .tip("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
                 .accessibilityLabel("Music is showing a message. Show Music")
             }
             if model.loadingText != nil {
@@ -176,7 +176,7 @@ struct PlayerView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.orange)
-                    .help("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                    .tip("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
                 } else {
                     Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -194,7 +194,7 @@ struct PlayerView: View {
                         .foregroundStyle(Color.accentColor)
                         .lineLimit(1)
                         .opacity(showList ? 1 : 0)
-                        .help("Playing from this playlist")
+                        .tip("Playing from this playlist")
                         .accessibilityHidden(!showList)
                         .accessibilityLabel("Playlist: \(model.info.playlist)")
                 }
@@ -295,7 +295,7 @@ struct PlayerView: View {
                 .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .help(help)
+        .tip(help)
         .accessibilityLabel(label)
         .accessibilityValue(on ? "On" : "Off")
     }
@@ -311,7 +311,7 @@ struct PlayerView: View {
                 .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .tip(help)
         .accessibilityLabel(label)
     }
 }
@@ -430,7 +430,7 @@ struct VolumeButton: View {
         }
         .buttonStyle(.plain)
         .overlay(ScrollCatcher { dy in model.setVolume(model.volume + dy) })
-        .help("Music volume \(Int(vol.level))% (only Music, not the Mac). Scroll to adjust, Option-click to mute")
+        .tip("Music volume \(Int(vol.level))% (only Music, not the Mac). Scroll to adjust, Option-click to mute")
         .accessibilityLabel("Music volume")
         .accessibilityValue("\(Int(vol.level)) percent")
         .accessibilityAdjustableAction { direction in
@@ -446,7 +446,7 @@ struct VolumeButton: View {
                     Image(systemName: symbol).frame(width: 18)
                 }
                 .buttonStyle(.plain)
-                .help(vol.level < 1 ? "Unmute" : "Mute")
+                .tip(vol.level < 1 ? "Unmute" : "Mute")
                 .accessibilityLabel(vol.level < 1 ? "Unmute" : "Mute")
                 Slider(value: Binding(get: { vol.level }, set: { model.setVolume($0) }), in: 0...100)
                     .frame(width: 140)
@@ -482,7 +482,7 @@ struct PlaylistMenu: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Choose a playlist to play")
+        .tip("Choose a playlist to play")
         .accessibilityLabel("Choose a playlist")
         .popover(isPresented: $picker.isOpen, arrowEdge: .bottom) {
             pickerView
@@ -614,7 +614,7 @@ struct WindowButtons: View {
             .frame(width: 12, height: 12)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .tip(help)
         .accessibilityLabel(label)
     }
 }

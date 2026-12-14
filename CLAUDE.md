@@ -80,7 +80,7 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - `UIState.swift`: `Observed<T>`, `VolumeState`, `PlaylistPicker` (query, selection, and the fuzzy-filtered
   list, recomputed only when the query or the playlists change).
 - `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song). `main.swift`: the
-  borderless non-activating `NSPanel`, app menu, occlusion tracking, placement. `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+  borderless non-activating `NSPanel`, app menu, occlusion tracking, placement. `About.swift`: the standard About panel. `Tooltip.swift`: `.tip`, tooltips that work while MiniDeck isn't active. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
   - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
@@ -111,6 +111,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - **SF Symbols that don't exist render as nothing**, with no error: `circle.grid.2x3.fill` (the planned grip) is
   missing on macOS 27. Check with `NSImage(systemSymbolName:accessibilityDescription:) != nil` in `swift -e`.
 - **Non-activating panel**: to type into a popover, call `NSApp.activate` and make the field first responder.
+  AppKit tooltips (SwiftUI `.help`) show only while the app is active, so they never appeared on the player: use
+  `.tip("...")` from `Tooltip.swift` (a borderless panel shown after a 0.7 s hover, hidden on click, scroll or key).
 - **Unsigned builds on a company-managed Mac:** a browser-downloaded copy can freeze at launch (main thread stuck at
   `_dyld_start`, no log line, no crash report) because endpoint security holds new unsigned binaries. Removing the
   quarantine flag afterwards didn't help, but a copy fetched with `curl` (no quarantine) ran. Hence the terminal
