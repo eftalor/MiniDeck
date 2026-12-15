@@ -17,7 +17,7 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     (`WindowButtons`, `ProgressBar`, `VolumeButton`, `PlaylistMenu`). `TrackListView` takes plain values and is
     used with `.equatable()`. Keep new fast-changing state out of `PlayerModel`'s `@Published` properties.
 - **Strict concurrency is on** (`StrictConcurrency` in `Package.swift`, as warnings) and the build has **zero
-  warnings**: keep it that way. `PlayerModel`, `AppDelegate` and `About` are `@MainActor`. MusicBridge parses
+  warnings**: keep it that way. `PlayerModel`, `AppDelegate`, `About` and `Tooltip` are `@MainActor`. MusicBridge parses
   script results into `Sendable` values on its queue and calls `@MainActor @Sendable` completions on main.
   Main-queue callbacks (Timer, NotificationCenter with `queue: .main`) use `MainActor.assumeIsolated`.
 - `swift build` is a quick compile check. `./build.sh` makes the real app: arm64 and x86_64 built separately
@@ -41,8 +41,9 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - `paths-ignore` skips docs, `*.md` and `VERSION`.
 - `rerun-once.yml` re-runs a failed Build once (macOS arm64 runners sometimes aren't available:
   "job was not acquired by Runner").
-  On 2026-12-14 the v0.34 tag build got no runner three times (cancelled after 15 min, 0 steps), re-runs included,
-  while a fresh `gh workflow run build.yml --ref v0.34` got one at once and published the release.
+  - A run that sits queued and is cancelled after 15 min with 0 steps can keep failing the same way on re-runs.
+    Start a fresh run on the tag instead: `gh workflow run build.yml --ref vX.Y` (still a tag build, so it publishes
+    the release). On 2026-12-14 that got a runner at once after three failed tries.
 - Pushing workflow files needs the gh token's `workflow` scope (`gh auth refresh -h github.com -s workflow`). The
   repo's credential helper is reset to only `!gh auth git-credential`, because a global osxkeychain helper held a
   stale token.
@@ -81,8 +82,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     and never shows over full-screen apps. Before 2026-11-29 it was `[.canJoinAllSpaces, .fullScreenAuxiliary]`.
 - `UIState.swift`: `Observed<T>`, `VolumeState`, `PlaylistPicker` (query, selection, and the fuzzy-filtered
   list, recomputed only when the query or the playlists change).
-- `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song). `main.swift`: the
-  borderless non-activating `NSPanel`, app menu, occlusion tracking, placement. `About.swift`: the standard About panel. `Tooltip.swift`: `.tip`, tooltips that work while MiniDeck isn't active. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+- `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song).
+- `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion tracking, placement.
+- `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+- `Tooltip.swift` (0.34): `.tip("...")`, tooltips that work while MiniDeck isn't active. Use it, never `.help`.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
   - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;

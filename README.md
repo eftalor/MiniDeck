@@ -56,6 +56,7 @@ Apple Music subscription, AirPlay, EQ and lossless settings all keep working exa
 - **Liquid Glass** background on macOS 26 (clear or frosted), or the classic dark blur — one-click toggle next to the pin
 - Built-in close / minimize buttons, Dock icon, ⌘Q
 - Remembers its position
+- Hover any button for a tooltip saying what it does
 - Works with **VoiceOver**: every button is named, the song position and volume can be adjusted, and songs and playlists can be played from the list
 
 **Lifecycle**
@@ -113,7 +114,7 @@ The version lives in `VERSION`. GitHub Actions builds every push on macOS 26 wit
 also publishes a release. To publish a new version (updates `VERSION`, tags, pushes, then follows the build):
 
 ```sh
-./release.sh 0.30 "What changed"
+./release.sh 0.35 "What changed"
 ```
 
 The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` plus a plain `MiniDeck.zip`
@@ -131,6 +132,7 @@ The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` 
 | `main.swift` | The floating borderless panel, app menu and lifecycle |
 | `Cache.swift` | Caches for album art (per album, memory + disk), song lists and the playlist list |
 | `About.swift` | The About window |
+| `Tooltip.swift` | Tooltips that show even while MiniDeck isn't the active app |
 | `Log.swift` | The debug log |
 | `icon/make-icon.swift` | Draws the app icon (`swift icon/make-icon.swift`) |
 
