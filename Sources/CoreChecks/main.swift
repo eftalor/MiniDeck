@@ -23,6 +23,9 @@ func fuzzy(_ c: inout Checks) {
     c.expect(Fuzzy.match("rockx", "Rock") == nil, "query longer than the name")
     c.equal(Fuzzy.match("cr", "Classic Rock")?.hits ?? [], [0, 8], "word starts are preferred")
     c.equal(Fuzzy.match("ra", "Classic Rock Anthems")?.hits ?? [], [8, 13], "next letter at a word start")
+    // A greedy walk jumped from "c" to the "A" of "Anthems" and then found no "k" (review, 2026-12-20).
+    c.equal(Fuzzy.match("cak", "Classic Rock Anthems")?.hits ?? [], [0, 2, 11], "no false negative after a word-start jump")
+    c.equal(Fuzzy.match("ock", "Rock Rocks")?.hits ?? [], [1, 2, 3], "a run beats letters spread out")
     c.equal(Fuzzy.match("CAFE", "Café del Mar")?.hits ?? [], [0, 1, 2, 3], "case and accents ignored")
     c.equal(Fuzzy.match("rock", " Rock")?.hits ?? [], [1, 2, 3, 4], "spaces in the name")
     c.equal(Fuzzy.match("r o", "Rock")?.hits ?? [], [0, 1], "spaces in the query are ignored")

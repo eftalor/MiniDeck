@@ -17,40 +17,47 @@ public enum Fuzzy {
             for f in fold(String(c)) { t.append(f); origin.append(i) }
         }
         guard !q.isEmpty, q.count <= t.count else { return q.isEmpty ? (0, []) : nil }
-        // Try every start position for the first letter, keep the best scoring walk.
-        var best: (Int, [Int])?
-        for start in t.indices where t[start] == q[0] {
-            var hits = [start], score = 0, ti = start + 1
-            for qc in q.dropFirst() {
-                // Prefer the next letter at a word start, else the nearest one.
-                var found = -1
-                var j = ti
-                while j < t.count {
-                    if t[j] == qc {
-                        if found < 0 { found = j }
-                        if j == ti || isWordStart(t, j) { found = j; break }
-                    }
-                    j += 1
+
+        // Scoring, per matched letter: 1, plus 8 at a word start, plus 8 right after the previous
+        // match, minus the gap since the previous match (at most 3). Plus 6 if the match starts
+        // the name; a little less for longer names.
+        // The best placement is found exactly with a small table (letters of the query × letters
+        // of the name), so a letter is never matched too early or too late: a greedy walk that
+        // jumps to the next word start misses "cak" in "Classic Rock Anthems".
+        let n = t.count, m = q.count
+        let none = Int.min / 4
+        let wordStart = (0..<n).map { isWordStart(t, $0) }
+        func letter(_ j: Int) -> Int { 1 + (wordStart[j] ? 8 : 0) }
+        // score[i][j]: best score for the query's first i+1 letters with letter i at j.
+        var score = [[Int]](repeating: [Int](repeating: none, count: n), count: m)
+        var from = [[Int]](repeating: [Int](repeating: -1, count: n), count: m)
+        for j in 0..<n where t[j] == q[0] { score[0][j] = letter(j) + (j == 0 ? 6 : 0) }
+        for i in 1..<m {
+            // Best previous match at least 4 letters back (a gap of 3 or more costs a flat 3).
+            var far = none, farAt = -1
+            for j in 0..<n {
+                if j >= 4, score[i - 1][j - 4] > far { far = score[i - 1][j - 4]; farAt = j - 4 }
+                guard t[j] == q[i] else { continue }
+                var best = none, at = -1
+                for (back, bonus) in [(1, 8), (2, -1), (3, -2)] where j - back >= 0 {
+                    let s = score[i - 1][j - back]
+                    if s > none, s + bonus > best { best = s + bonus; at = j - back }
                 }
-                if found < 0 { hits = []; break }
-                hits.append(found); ti = found + 1
+                if farAt >= 0, far - 3 > best { best = far - 3; at = farAt }
+                guard at >= 0 else { continue }
+                score[i][j] = best + letter(j)
+                from[i][j] = at
             }
-            if hits.isEmpty { continue }
-            for (k, h) in hits.enumerated() {
-                score += 1
-                if isWordStart(t, h) { score += 8 }
-                if k > 0, hits[k - 1] == h - 1 { score += 8 }
-                if k > 0 { score -= min(3, h - hits[k - 1] - 1) }
-            }
-            if hits[0] == 0 { score += 6 }
-            score -= t.count / 10   // a little bonus for shorter names
-            if best == nil || score > best!.0 { best = (score, hits) }
         }
+        guard let end = (0..<n).filter({ score[m - 1][$0] > none }).max(by: { score[m - 1][$0] < score[m - 1][$1] })
+        else { return nil }
+        var hits = [end]
+        for i in stride(from: m - 1, to: 0, by: -1) { hits.append(from[i][hits.last!]) }
+        hits.reverse()
+        let total = score[m - 1][end] - n / 10
         // Back to positions in `text`; two folded letters can share one ("ss" from "ß").
-        return best.map { b in
-            var seen = Set<Int>()
-            return (score: b.0, hits: b.1.map { origin[$0] }.filter { seen.insert($0).inserted })
-        }
+        var seen = Set<Int>()
+        return (score: total, hits: hits.map { origin[$0] }.filter { seen.insert($0).inserted })
     }
 
     private static func isWordStart(_ t: [Character], _ i: Int) -> Bool {
