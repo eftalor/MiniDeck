@@ -99,9 +99,15 @@
     `swift run core-checks` יוצא עם 1 כשבדיקה נכשלת. `swift test` מחזיר "no tests found", כי אין test target.
   - **לא בוצע:** `protocol MusicControlling` ו־fake bridge ל־`PlayerModel`. זה refactor גדול יותר, ראו R2.
 
-- [ ] **M6. אין טיפול בהרשאת Automation (‎-1743).**
+- [x] **M6. אין טיפול בהרשאת Automation (‎-1743).**
   `MusicBridge.swift:64-71`, `PlayerModel.swift:460-462`.
   החסימה מוצגת כ־"Can't read Music's status" הגנרי. מכיוון שהחתימה היא ad-hoc, ההרשאה עלולה ללכת לאיבוד בכל עדכון.
+  - **בוצע:**
+    - ‎-1743 ב־`execute` קורא ל־`onAutomationDenied`, וזה מדליק את `automationDenied` במודל.
+    - בנגן המלא מוצג כפתור כתום שפותח את Privacy & Security > Automation. ב־strip מוצגת הודעה מתאימה במקום
+      ההודעה הגנרית.
+    - status שמצליח מכבה את הדגל.
+  - **לא נבדק בהרצה:** כדי לבדוק צריך לבטל את ההרשאה ב־System Settings.
 
 - [ ] **M7. Tooltip שנתקע על המסך.**
   `Tooltip.swift:44-63`, `:82-89`, `PlayerView.swift:433`.

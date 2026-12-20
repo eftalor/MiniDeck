@@ -130,6 +130,16 @@ import MiniDeckCore
         app.activate()
     }
 
+    // MARK: - Not allowed to control Music (Privacy & Security > Automation)
+    /// macOS refused MiniDeck's Apple Events to Music. The app is signed ad hoc, so an update can
+    /// lose the permission.
+    @Published var automationDenied = false
+    func openAutomationSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
     func toggleMute() {
         if volume > 0 { volumeBeforeMute = volume; setVolume(0) }
         else { setVolume(volumeBeforeMute > 0 ? volumeBeforeMute : 50) }
@@ -365,6 +375,11 @@ import MiniDeckCore
             self.musicBlocked = !ok
             if ok { self.errorText = ""; self.pollSoon(); self.bridge.restoreVolumeIfNeeded() }
         }
+        bridge.onAutomationDenied = { [weak self] in
+            guard let self, !self.automationDenied else { return }
+            Log.write("not allowed to control Music (Privacy & Security > Automation)")
+            self.automationDenied = true
+        }
         if resumePending {
             showSavedSong()
             loadingText = "Picking up where you left off…"
@@ -497,11 +512,14 @@ import MiniDeckCore
             guard let new else {
                 // Music quit while the status was waiting in the queue: not an error.
                 if !self.bridge.isMusicRunning { self.running = false; return }
-                self.errorText = self.musicBlocked
+                self.errorText = self.automationDenied
+                    ? "MiniDeck isn't allowed to control Music (Privacy & Security > Automation)"
+                    : self.musicBlocked
                     ? "Music isn't answering. It may be showing a message: click to show Music"
                     : "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)"
                 return
             }
+            if self.automationDenied { self.automationDenied = false }
             self.errorText = ""
             // While starting or resuming, Music's half-ready state would flash "Not playing".
             guard self.loadingText == nil else { return }

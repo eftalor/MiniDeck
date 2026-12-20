@@ -178,6 +178,14 @@ struct PlayerView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.orange)
                     .tip("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                } else if model.automationDenied {
+                    Button(action: model.openAutomationSettings) {
+                        Label("Not allowed to control Music: click for Settings", systemImage: "lock")
+                            .font(.system(size: 11)).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.orange)
+                    .tip("macOS blocks MiniDeck from controlling Music. Turn on Music under MiniDeck in Privacy & Security > Automation.")
                 } else {
                     Text(subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }

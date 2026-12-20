@@ -25,6 +25,8 @@ final class MusicBridge: @unchecked Sendable {
     /// Called (on main) with true when Music stops answering in time, false when it answers again.
     /// Music stops answering while it shows a message (for example about its volume being at 0).
     var onResponsiveChange: (@MainActor @Sendable (Bool) -> Void)?
+    /// Called (on main) when macOS refuses to let MiniDeck control Music.
+    var onAutomationDenied: (@MainActor @Sendable () -> Void)?
     private var unresponsive = false
 
     var isMusicRunning: Bool {
@@ -54,7 +56,15 @@ final class MusicBridge: @unchecked Sendable {
             let callback = onResponsiveChange
             DispatchQueue.main.async { callback?(!timedOut) }
         }
-        if let err { Log.write("AppleScript error: \(err)"); return nil }
+        if let err {
+            Log.write("AppleScript error: \(err)")
+            // -1743: macOS doesn't let MiniDeck control Music (Privacy & Security > Automation).
+            if (err[NSAppleScript.errorNumber] as? Int) == -1743 {
+                let callback = onAutomationDenied
+                DispatchQueue.main.async { callback?() }
+            }
+            return nil
+        }
         return result
     }
 
