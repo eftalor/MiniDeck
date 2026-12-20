@@ -180,8 +180,11 @@
   `MusicBridge.swift:53`.
   - **בוצע:** `dispatchPrecondition(condition: .onQueue(queue))` בתחילת `execute`. הבדיקה פעילה גם ב־release,
     כמו `precondition`, אבל זולה. בדקתי בקוד שכל הקריאות ל־`execute` עוברות דרך `queue.async`.
-- [ ] **L9. `Cache.dir()` קורא ל־`createDirectory` בכל קריאה.**
+- [x] **L9. `Cache.dir()` קורא ל־`createDirectory` בכל קריאה.**
   `Cache.swift:14-18`.
+  - **בוצע:** `Cache.artDir`, `tracksDir` ו־`rootDir` הם `static let`, ולכן התיקייה נוצרת פעם אחת בכל הפעלה.
+    `static let` בטוח לשימוש מכמה threads. מי שמוחק את התיקייה בזמן ריצה מאבד כתיבות ל־cache עד ההפעלה הבאה,
+    וזה לא מזיק.
 - [ ] **L10. `ArtCache.store` שומר קודם ב־`NSCache` את התמונה המקורית, בגודל מלא.**
   `Cache.swift:63`.
 - [ ] **L11. ללוג אין רוטציה.**

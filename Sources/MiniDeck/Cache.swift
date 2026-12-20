@@ -12,8 +12,13 @@ enum Cache {
     /// Disk writes and cleanup run here, off the main thread.
     static let io = DispatchQueue(label: "minideck.cache", qos: .utility)
 
-    static func dir(_ name: String) -> URL {
-        let d = root.appendingPathComponent(name, isDirectory: true)
+    /// The folders, created once per launch (on first use; `static let` is thread-safe).
+    static let artDir = make("art")
+    static let tracksDir = make("tracks")
+    static let rootDir = make(".")
+
+    private static func make(_ name: String) -> URL {
+        let d = name == "." ? root : root.appendingPathComponent(name, isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
@@ -42,7 +47,7 @@ enum ArtCache {
     }
 
     private static func file(_ key: String) -> URL {
-        Cache.dir("art").appendingPathComponent(Cache.fileName(key) + ".jpg")
+        Cache.artDir.appendingPathComponent(Cache.fileName(key) + ".jpg")
     }
 
     /// From memory, else from disk (a small JPEG, quick to read). Nil if never seen.
@@ -106,7 +111,7 @@ enum ArtCache {
     private static func prune() {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        guard let files = try? fm.contentsOfDirectory(at: Cache.dir("art"), includingPropertiesForKeys: keys)
+        guard let files = try? fm.contentsOfDirectory(at: Cache.artDir, includingPropertiesForKeys: keys)
         else { return }
         // Read each file's date and size once (not inside the sort's comparisons).
         let entries = files.map { u -> (url: URL, date: Date, size: Int) in
@@ -129,7 +134,7 @@ enum ArtCache {
     private static var memory: [String: Entry] = [:]
 
     private static func file(_ playlistID: String) -> URL {
-        Cache.dir("tracks").appendingPathComponent(Cache.fileName(playlistID) + ".json")
+        Cache.tracksDir.appendingPathComponent(Cache.fileName(playlistID) + ".json")
     }
 
     static func load(_ playlistID: String) -> Entry? {
@@ -163,7 +168,7 @@ enum PlaylistCache {
     }
 
     static func save(_ list: [Playlist]) {
-        _ = Cache.dir(".")
+        _ = Cache.rootDir
         Cache.io.async {
             if let data = try? JSONEncoder().encode(list) { try? data.write(to: url, options: .atomic) }
         }
