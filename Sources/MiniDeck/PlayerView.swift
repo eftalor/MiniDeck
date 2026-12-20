@@ -304,7 +304,7 @@ struct PlayerView: View {
                 .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
-        .tip(help)
+        .tip(help, id: label)
         .accessibilityLabel(label)
         .accessibilityValue(on ? "On" : "Off")
     }
@@ -320,7 +320,7 @@ struct PlayerView: View {
                 .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
-        .tip(help)
+        .tip(help, id: label)
         .accessibilityLabel(label)
     }
 }
@@ -439,7 +439,8 @@ struct VolumeButton: View {
         }
         .buttonStyle(.plain)
         .overlay(ScrollCatcher { dy in model.setVolume(model.volume + dy) })
-        .tip("Music volume \(Int(vol.level))% (only Music, not the Mac). Scroll to adjust, Option-click to mute")
+        .tip("Music volume \(Int(vol.level))% (only Music, not the Mac). Scroll to adjust, Option-click to mute",
+             id: "volume")
         .accessibilityLabel("Music volume")
         .accessibilityValue("\(Int(vol.level)) percent")
         .accessibilityAdjustableAction { direction in
@@ -455,7 +456,7 @@ struct VolumeButton: View {
                     Image(systemName: symbol).frame(width: 18)
                 }
                 .buttonStyle(.plain)
-                .tip(vol.level < 1 ? "Unmute" : "Mute")
+                .tip(vol.level < 1 ? "Unmute" : "Mute", id: "mute")
                 .accessibilityLabel(vol.level < 1 ? "Unmute" : "Mute")
                 Slider(value: Binding(get: { vol.level }, set: { model.setVolume($0) }), in: 0...100)
                     .frame(width: 140)
@@ -623,7 +624,7 @@ struct WindowButtons: View {
             .frame(width: 12, height: 12)
         }
         .buttonStyle(.plain)
-        .tip(help)
+        .tip(help, id: label)
         .accessibilityLabel(label)
     }
 }

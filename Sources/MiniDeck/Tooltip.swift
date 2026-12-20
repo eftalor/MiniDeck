@@ -11,7 +11,10 @@ import SwiftUI
     private let label = NSTextField(labelWithString: "")
     private var pending: Task<Void, Never>?
     private var monitor: Any?
-    private(set) var text: String?
+    private var globalMonitor: Any?
+    /// Which view's tip is showing or waiting: its id, or its text when it has none. A view whose
+    /// text changes while hovered (the volume's) needs an id, or leaving it wouldn't match.
+    private(set) var owner: String?
     private let pad = NSSize(width: 7, height: 4)
 
     private init() {
@@ -40,26 +43,28 @@ import SwiftUI
         panel.contentView = bg
     }
 
-    /// Show `text` near the pointer after a short hover.
-    func schedule(_ text: String) {
+    /// Show `text` near the pointer after a short hover. `owner` identifies the view (see `owner`).
+    func schedule(_ text: String, owner: String) {
         pending?.cancel()
-        self.text = text
+        self.owner = owner
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled, let self, self.text == text else { return }
+            guard !Task.isCancelled, let self, self.owner == owner else { return }
             self.show(text)
         }
     }
 
-    /// Hide it; with `text`, only if that is the one showing or waiting.
-    func hide(_ text: String? = nil) {
-        if let text, text != self.text { return }
+    /// Hide it; with `owner`, only if that view's tip is the one showing or waiting.
+    func hide(owner: String? = nil) {
+        if let owner, owner != self.owner { return }
         pending?.cancel()
         pending = nil
-        self.text = nil
+        self.owner = nil
         panel.orderOut(nil)
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
         monitor = nil
+        globalMonitor = nil
     }
 
     private func show(_ text: String) {
@@ -78,7 +83,9 @@ import SwiftUI
         panel.setFrame(NSRect(x: origin.x, y: origin.y, width: w, height: h), display: true)
         panel.orderFrontRegardless()
 
-        // A click, scroll or key press hides it, as with the system's.
+        // A click, scroll or key press hides it, as with the system's. The local monitor sees
+        // MiniDeck's own events; the global one sees clicks and scrolls in other apps (MiniDeck is
+        // usually not the active app). Key presses in other apps would need Accessibility access.
         if monitor == nil {
             monitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
@@ -87,14 +94,25 @@ import SwiftUI
                 return event
             }
         }
+        if globalMonitor == nil {
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+            ) { _ in
+                Task { @MainActor in Tooltip.shared.hide() }
+            }
+        }
     }
 }
 
 extension View {
     /// A tooltip that works while MiniDeck isn't active (use this instead of `.help`).
-    func tip(_ text: String) -> some View {
-        onHover { inside in inside ? Tooltip.shared.schedule(text) : Tooltip.shared.hide(text) }
-            .onDisappear { Tooltip.shared.hide(text) }
-            .accessibilityHint(text)
+    /// Give an `id` when the text can change while the pointer is over the view.
+    func tip(_ text: String, id: String? = nil) -> some View {
+        let owner = id ?? text
+        return onHover { inside in
+            inside ? Tooltip.shared.schedule(text, owner: owner) : Tooltip.shared.hide(owner: owner)
+        }
+        .onDisappear { Tooltip.shared.hide(owner: owner) }
+        .accessibilityHint(text)
     }
 }
