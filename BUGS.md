@@ -120,8 +120,13 @@
       ולכן היא לא כלולה.
   - **לא נבדק בהרצה:** צריך עכבר ומסך פתוח.
 
-- [ ] **M8. `DragArea` ו־`Marquee` משתמשים ב־`toolTip` של AppKit** (סותר את הכלל ב־CLAUDE.md).
+- [x] **M8. `DragArea` ו־`Marquee` משתמשים ב־`toolTip` של AppKit** (סותר את הכלל ב־CLAUDE.md).
   `Marquee.swift:22`, `:203`.
+  - **בוצע:**
+    - ל־`DragAreaView` יש `help` ו־tracking area משלו, והוא מציג את הטיפ דרך `Tooltip.shared` עם owner לפי ה־view.
+    - `MarqueeView` משתמש באותו tracking area, דרך `super`, במקום tracking area נפרד.
+    - `toolTip` של AppKit הוסר.
+  - **לא נבדק בהרצה:** צריך hover אמיתי על ה־strip.
 
 - [ ] **M9. בורר הפלייליסטים: הבחירה קופצת לשורה שמתחת לעכבר כשהרשימה נגללת מהמקלדת.**
   `PlayerView.swift:515`.

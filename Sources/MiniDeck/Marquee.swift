@@ -5,11 +5,33 @@ import SwiftUI
 /// Used by the strip's grip and title, where SwiftUI gestures would fight the window drag.
 class DragAreaView: NSView {
     var onDoubleClick: (() -> Void)?
+    /// Its tooltip, shown with `Tooltip` (AppKit's `toolTip` only shows while MiniDeck is active).
+    var help = ""
+    private var tipArea: NSTrackingArea?
+    private var tipOwner: String { "drag-area-\(ObjectIdentifier(self).hashValue)" }
+
     override var mouseDownCanMoveWindow: Bool { false }   // the drag is done in mouseDown
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) {
         if e.clickCount == 2 { onDoubleClick?(); return }
         window?.performDrag(with: e)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tipArea { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tipArea = t
+    }
+    override func mouseEntered(with e: NSEvent) {
+        if !help.isEmpty { Tooltip.shared.schedule(help, owner: tipOwner) }
+    }
+    override func mouseExited(with e: NSEvent) { Tooltip.shared.hide(owner: tipOwner) }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { Tooltip.shared.hide(owner: tipOwner) }
+        super.viewWillMove(toWindow: newWindow)
     }
 }
 
@@ -19,7 +41,7 @@ struct DragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> DragAreaView { DragAreaView() }
     func updateNSView(_ v: DragAreaView, context: Context) {
         v.onDoubleClick = onDoubleClick
-        v.toolTip = help
+        v.help = help
     }
 }
 
@@ -47,7 +69,6 @@ final class MarqueeView: DragAreaView {
     private let fade = CAGradientLayer()
     private var key = ""
     private var hovering = false
-    private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -89,16 +110,9 @@ final class MarqueeView: DragAreaView {
     override func viewDidChangeEffectiveAppearance() { key = ""; configure() }
     override func viewDidChangeBackingProperties() { key = ""; configure() }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                               owner: self, userInfo: nil)
-        addTrackingArea(t)
-        tracking = t
-    }
-    override func mouseEntered(with e: NSEvent) { hovering = true; applyPause() }
-    override func mouseExited(with e: NSEvent) { hovering = false; applyPause() }
+    // DragAreaView's tracking area (for the tooltip) also reports the hover here.
+    override func mouseEntered(with e: NSEvent) { super.mouseEntered(with: e); hovering = true; applyPause() }
+    override func mouseExited(with e: NSEvent) { super.mouseExited(with: e); hovering = false; applyPause() }
 
     /// Resolves a dynamic color for this view's light or dark appearance.
     private func resolved(_ c: NSColor) -> NSColor {
@@ -200,7 +214,7 @@ struct Marquee: NSViewRepresentable {
     func makeNSView(context: Context) -> MarqueeView { MarqueeView() }
     func updateNSView(_ v: MarqueeView, context: Context) {
         v.onDoubleClick = onDoubleClick
-        v.toolTip = help
+        v.help = help
         v.update(content: content, running: running)
     }
 }
