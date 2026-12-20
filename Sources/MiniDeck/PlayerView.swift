@@ -640,6 +640,8 @@ struct ScrollCatcher: NSViewRepresentable {
             NSApp.currentEvent?.type == .scrollWheel ? super.hitTest(point) : nil
         }
         override func scrollWheel(with e: NSEvent) {
+            // The glide after the fingers leave the trackpad: the volume stops where they let go.
+            guard e.momentumPhase.isEmpty else { return }
             // Trackpads report fine-grained deltas; mouse wheels coarse lines.
             let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY / 4 : e.scrollingDeltaY * 4
             // Rolling or swiping up means louder, whatever the "natural scrolling" setting.
