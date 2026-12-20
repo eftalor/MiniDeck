@@ -50,13 +50,18 @@ final class MusicBridge: @unchecked Sendable {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
     }
 
-    private func execute(_ source: String) -> NSAppleEventDescriptor? {
+    /// `cacheable`: keep the compiled script for next time. Only for fixed scripts: one with a value
+    /// in it (a volume, a position, an ID) would add a compiled copy per value, kept forever.
+    private func execute(_ source: String, cacheable: Bool = true) -> NSAppleEventDescriptor? {
         let script: NSAppleScript
         if let s = cache[source] { script = s } else {
             guard let s = NSAppleScript(source: source) else { return nil }
             var err: NSDictionary?
-            s.compileAndReturnError(&err)
-            cache[source] = s
+            guard s.compileAndReturnError(&err) else {
+                Log.write("AppleScript didn't compile: \(err ?? [:])")
+                return nil
+            }
+            if cacheable { cache[source] = s }
             script = s
         }
         var err: NSDictionary?
@@ -73,8 +78,8 @@ final class MusicBridge: @unchecked Sendable {
     }
 
     /// Runs a script without waiting for its result.
-    func run(_ source: String) {
-        queue.async { _ = self.execute(source) }
+    func run(_ source: String, cacheable: Bool = true) {
+        queue.async { _ = self.execute(source, cacheable: cacheable) }
     }
 
     /// Runs a script, turns its result into plain values on the script queue, and hands
@@ -262,7 +267,7 @@ final class MusicBridge: @unchecked Sendable {
         end tell
         end timeout
         return "ok"
-        """)?.stringValue
+        """, cacheable: false)?.stringValue
         guard r == "restored" || r == "ok" else { return }
         UserDefaults.standard.removeObject(forKey: Self.volumeToRestoreKey)
         if r == "restored" { Log.write("put Music's volume back to \(v) (a resume had been cut short)") }
@@ -405,7 +410,7 @@ final class MusicBridge: @unchecked Sendable {
             }
             // The script puts the volume back itself when it finishes; if it didn't finish (timed
             // out, Music stuck), restoreSavedVolume tries again and keeps the value until it can.
-            let result = self.execute(source)?.stringValue
+            let result = self.execute(source, cacheable: false)?.stringValue
             if result != nil { UserDefaults.standard.removeObject(forKey: key) } else { self.restoreSavedVolume() }
             finish(result ?? "failed")
         }
@@ -423,7 +428,8 @@ final class MusicBridge: @unchecked Sendable {
     /// Fire-and-forget: don't wait for Music to finish (starting a playlist can
     /// take seconds, and waiting would stall every status update behind it).
     /// Does nothing if Music isn't running (it would launch it, window in front).
-    private func command(_ cmd: String) {
+    /// `cacheable: false` for commands with a value in them (see `execute`).
+    private func command(_ cmd: String, cacheable: Bool = true) {
         run("""
         if application "Music" is not running then return
         tell application "Music"
@@ -431,7 +437,7 @@ final class MusicBridge: @unchecked Sendable {
                 \(cmd)
             end ignoring
         end tell
-        """)
+        """, cacheable: cacheable)
     }
 
     // Transport buttons skip the AppleScript queue entirely: they send Music's raw
@@ -467,12 +473,12 @@ final class MusicBridge: @unchecked Sendable {
     func playPause() { send("PlPs", fallback: "playpause") }
     func next() { send("Next", fallback: "next track") }
     /// Music's own volume (not the Mac's). 0...100.
-    func setVolume(_ v: Int) { command("set sound volume to \(max(0, min(100, v)))") }
+    func setVolume(_ v: Int) { command("set sound volume to \(max(0, min(100, v)))", cacheable: false) }
     func setShuffle(_ on: Bool) { command("set shuffle enabled to \(on)") }
     func previous() { send("Prev", fallback: "previous track") }
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
-        command("set player position to \(Int(seconds))")
+        command("set player position to \(Int(seconds))", cacheable: false)
     }
 
     /// Start playing (after a play press that came in while loading).
@@ -481,6 +487,6 @@ final class MusicBridge: @unchecked Sendable {
     func play(_ p: Playlist) {
         // Persistent IDs are hex, so they are safe to embed.
         let id = p.id.filter { $0.isHexDigit }
-        command("play (first user playlist whose persistent ID is \"\(id)\")")
+        command("play (first user playlist whose persistent ID is \"\(id)\")", cacheable: false)
     }
 }

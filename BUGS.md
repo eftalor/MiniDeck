@@ -57,11 +57,15 @@
   אירועים באמצע הלולאה.
   תיקון: `cueInProgress` מפורש. השעון לא סוגר את ה־spinner בזמן `cue`, ולחיצות Next/Previous נכנסות לתור עד הסוף.
 
-- [ ] **M2 ★3. דליפת `NSAppleScript`: ה־cache לפי טקסט המקור, בלי גבול.**
+- [x] **M2 ★3. דליפת `NSAppleScript`: ה־cache לפי טקסט המקור, בלי גבול.**
   `MusicBridge.swift:53-61`, `:361-376`.
   `seek`, `setVolume`, `play(playlist)` ו־`cue` מקמפלים סקריפט חדש בכל ערך ושומרים אותו לתמיד. גם כשל בקומפילציה
   נשמר ב־cache ולא נרשם ביומן.
   תיקון: רק סקריפטים קבועים נשמרים ב־cache. כשל בקומפילציה נרשם ביומן ולא נשמר.
+  - **בוצע:** פרמטר `cacheable` ל־`execute`, `run` ו־`command`. הוא `false` עבור `setVolume`, `seek`,
+    `play(playlist)`, `cue` ושחזור הווליום. כשל בקומפילציה נרשם ביומן ולא נשמר.
+  - **לא בוצע:** מעבר ל־raw Apple Events עבור volume ו־position. זה דורש בדיקה מול Music, ו־`cacheable` כבר עוצר
+    את הדליפה.
 
 - [ ] **M3. `next()`/`previous()` לא מאפסים את `resumePending`.**
   `PlayerModel.swift:607-621`, `:600`, `:194`.
