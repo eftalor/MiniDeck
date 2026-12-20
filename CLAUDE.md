@@ -2,7 +2,7 @@
 
 A floating mini player for Apple Music on macOS that controls Music.app through AppleScript and Apple Events.
 User-facing docs are in `README.md`. This file covers how to build, test and release, and the traps found so far
-(up to 0.34, 2026-12-14).
+(up to 0.35, 2026-12-20).
 
 ## Build
 
@@ -20,6 +20,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   warnings**: keep it that way. `PlayerModel`, `AppDelegate`, `About` and `Tooltip` are `@MainActor`. MusicBridge parses
   script results into `Sendable` values on its queue and calls `@MainActor @Sendable` completions on main.
   Main-queue callbacks (Timer, NotificationCenter with `queue: .main`) use `MainActor.assumeIsolated`.
+- **Checks:** `swift run core-checks` runs the checks in `Sources/CoreChecks` against `MiniDeckCore` (fuzzy search,
+  the status and song-list parsers, window placement) and exits 1 on a failure. It's a plain executable because
+  the Command Line Tools have no XCTest and Swift Testing needs macros; `swift test` finds no tests. Put new pure
+  logic in `MiniDeckCore` and add checks for it.
 - `swift build` is a quick compile check. `./build.sh` makes the real app: arm64 and x86_64 built separately
   (`--scratch-path .build-arm64` / `.build-x86`), joined with `lipo`, ad-hoc signed, bundle id `local.minideck`,
   version from `VERSION`. It leaves `MiniDeck.app` and `dist/MiniDeck.zip`; `--install` copies to `~/Applications`.
@@ -29,6 +33,7 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 ## Release
 
+- `CHANGELOG.md` (since 0.35): one section per version, written from the commits since the last release.
 - `./release.sh X.Y "notes"`:
   - checks for a clean tree on `main`;
   - writes `VERSION` and commits it;
@@ -51,9 +56,18 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 ## Code map
 
+- `Sources/MiniDeckCore` (library): `PlayerState`, `TrackInfo`, `QueueTrack`, `MusicParse` (status and song-list
+  answers), `Fuzzy`, `Placement.anchored`. `Sources/CoreChecks`: the `core-checks` runner.
+- `BUGS.md`: the work list from the 2026-12-20 code review (Hebrew), with what was fixed and what was skipped and why.
 - `MusicBridge.swift`:
-  - all Music access: compiled NSAppleScripts cached and run on one serial queue (NSAppleScript isn't thread-safe);
-  - transport buttons send raw Apple Events (`hookPlPs` / `hookNext` / `hookPrev`) so they never wait behind a slow query;
+  - all Music access: NSAppleScripts run on one serial queue (NSAppleScript isn't thread-safe; `execute` asserts
+    it). Only fixed scripts are cached (`cacheable: false` for any with a value in them, or each value would add a
+    compiled copy for good);
+  - **every script starts with `if application "Music" is not running then return ...`**: `tell application
+    "Music"` launches a closed Music with its window in front, and a script can wait in the queue while Music quits;
+  - transport buttons send raw Apple Events (`hookPlPs` / `hookNext` / `hookPrev`) so they never wait behind a slow
+    query. A timeout isn't resent (the event is already in Music's queue); the AppleScript fallback is only for
+    events Music didn't get or doesn't handle;
   - `status` returns 11 `|`-separated fields (the last is Music's `sound volume`);
   - `cue(trackID:playlistID:position:thenPlay:)`: see the queue section below.
 - `PlayerModel.swift`:
@@ -85,7 +99,9 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song).
 - `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion tracking, placement.
 - `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
-- `Tooltip.swift` (0.34): `.tip("...")`, tooltips that work while MiniDeck isn't active. Use it, never `.help`.
+- `Tooltip.swift` (0.34): `.tip("...")`, tooltips that work while MiniDeck isn't active. Use it, never `.help`
+  or AppKit's `toolTip` (`DragAreaView` has its own `help` for the strip). Give `.tip(text, id:)` an id when the
+  text can change while hovered (the volume's), or leaving the view won't hide it.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
   - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
@@ -103,6 +119,12 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
        land (~0.35 s a song; fast `next` loops get ignored);
     3. seeks, pauses, and restores the volume and shuffle.
   - It gives up after 25 s and plays the single song instead. Music doesn't restore its own queue after a relaunch.
+  - **The volume around a cue** (since 0.35): before the script, `cue` saves Music's volume in UserDefaults
+    `volumeToRestore`, removed once the script has finished. If MiniDeck quits mid-cue, it pauses Music and sets
+    the volume back with raw Apple Events; anything missed is restored (only if Music is still at 1 or lower) when
+    Music next answers. Before 0.35 a quit mid-cue left Music at volume 1.
+  - While a cue runs (`cueInProgress`), the spinner stays up until it ends, and Next/Previous wait in `afterLoading`
+    (Play in `playAfterLoading`), so they can't land inside the skip loop.
 - **AppleScript reserved words** in Music's dictionary: `st`, `before`. Prefix script variables with `md`. When
   changing a script, check it with `osacompile`, and make sure error paths restore Music's volume.
 - **Startup:** Music sends Paused/Stopped notifications while launching. `apply()` ignores notifications while
