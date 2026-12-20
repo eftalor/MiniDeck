@@ -62,16 +62,15 @@ enum ArtCache {
         return img
     }
 
-    /// Keep a picture: `image` in memory now, and `data` (the image file it came from) on disk as
-    /// a JPEG of at most 600 px (Music's own art can be several MB).
+    /// Keep a picture: `data` (the image file it came from) on disk as a JPEG of at most 600 px
+    /// (Music's own art can be several MB), and that small version in memory. `image` is the
+    /// full-size picture already on screen; it isn't kept, since decoded it can take tens of MB.
     @MainActor static func store(_ data: Data, image: NSImage, for key: String) {
         guard !key.isEmpty else { return }
-        memory.setObject(image, forKey: key as NSString)
         let url = file(key)
         Cache.io.async {
             guard let jpg = jpeg(data) else { return }
             try? jpg.write(to: url, options: .atomic)
-            // Keep the small version in memory too, not Music's full-size original.
             if let small = NSImage(data: jpg) { memory.setObject(small, forKey: key as NSString) }
             pruneIfNeeded()
         }
