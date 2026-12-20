@@ -156,8 +156,12 @@
   `PlayerModel.swift:453`, `:562`.
   - **בוצע:** אחרי תשובה ריקה, `poll` מבקש שוב רק אחרי דקה (`playlistsRetryAt`). Refresh ופתיחת הבורר עדיין
     מבקשים מיד.
-- [ ] **L3. `fetchOnlineArtwork`: אין בדיקה של HTTP status, ותוצאה שלילית לא נשמרת.**
+- [x] **L3. `fetchOnlineArtwork`: אין בדיקה של HTTP status, ותוצאה שלילית לא נשמרת.**
   `PlayerModel.swift:491-508`.
+  - **בוצע:**
+    - שתי הבקשות דורשות HTTP 200.
+    - "אין התאמה" אמיתית, כלומר HTTP 200 בלי תוצאות, נשמרת ב־`noOnlineArt` עד ההפעלה הבאה.
+    - כשל רשת לא נשמר, ולכן הוא ינוסה שוב.
 - [ ] **L4. `cue` עם `trackID` ריק מחזיר `"queue"` שגוי.**
   `MusicBridge.swift:246`, `:257`.
 - [ ] **L5. `currentTrackIndex` מסמן את המופע הראשון של שיר שמופיע פעמיים.**

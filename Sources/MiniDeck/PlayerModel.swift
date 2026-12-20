@@ -536,10 +536,13 @@ import MiniDeckCore
         }
     }
 
+    /// Albums the online lookup found nothing for (this launch only).
+    private var noOnlineArt = Set<String>()
+
     /// Apple Music streaming tracks often have no artwork in AppleScript,
     /// so look the album up in Apple's public iTunes Search API instead.
     private func fetchOnlineArtwork(for t: TrackInfo) {
-        guard !t.artist.isEmpty else { return }
+        guard !t.artist.isEmpty, !noOnlineArt.contains(artKey(t)) else { return }
         var c = URLComponents(string: "https://itunes.apple.com/search")!
         let useAlbum = !t.album.isEmpty
         c.queryItems = [
@@ -550,16 +553,26 @@ import MiniDeckCore
         ]
         guard let url = c.url else { return }
         let id = artKey(t)
-        URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
+        URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
             let model = self   // a constant, so the closures below can capture it
-            guard let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let first = (obj["results"] as? [[String: Any]])?.first,
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200, let data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else {
+                Log.write("online artwork: lookup failed (HTTP \(status)) \(error.map { "\($0)" } ?? "")")
+                return
+            }
+            guard let first = (obj["results"] as? [[String: Any]])?.first,
                   let small = first["artworkUrl100"] as? String,
                   let big = URL(string: small.replacingOccurrences(of: "100x100bb", with: "600x600bb"))
-            else { Log.write("online artwork: no match for \(t.artist) / \(t.album) \(error.map { "\($0)" } ?? "")"); return }
-            URLSession.shared.dataTask(with: big) { d, _, _ in
-                guard let d, !d.isEmpty else { return }
+            else {
+                // A real "no match": don't ask again for this album until MiniDeck restarts.
+                Log.write("online artwork: no match for \(t.artist) / \(t.album)")
+                DispatchQueue.main.async { model?.noOnlineArt.insert(id) }
+                return
+            }
+            URLSession.shared.dataTask(with: big) { d, r, _ in
+                guard (r as? HTTPURLResponse)?.statusCode == 200, let d, !d.isEmpty else { return }
                 DispatchQueue.main.async {
                     guard let img = NSImage(data: d) else { return }
                     ArtCache.store(d, image: img, for: id)
