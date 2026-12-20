@@ -522,7 +522,7 @@ struct PlaylistMenu: View {
                                 ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
                                     row(item, selected: i == picker.selection)
                                         .onTapGesture { model.choosePlaylist(item.playlist) }
-                                        .onHover { if $0 { picker.selection = i } }
+                                        .onHover { if $0 { picker.hovered(i) } }
                                         .accessibilityAction { model.choosePlaylist(item.playlist) }
                                 }
                             }

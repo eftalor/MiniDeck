@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MiniDeckCore
 
 // Small observable pieces kept apart from PlayerModel. With ObservableObject, any change to
@@ -28,7 +28,11 @@ import MiniDeckCore
     }
 
     @Published var isOpen = false {
-        didSet { if isOpen, !oldValue { onOpen?() } }
+        didSet {
+            guard isOpen, !oldValue else { return }
+            pointerAtLastHover = NSEvent.mouseLocation   // a row under the still pointer isn't a hover
+            onOpen?()
+        }
     }
     @Published var playlists: [Playlist] {
         didSet { refilter() }
@@ -58,6 +62,19 @@ import MiniDeckCore
     func move(_ d: Int) {
         guard !filtered.isEmpty else { return }
         selection = max(0, min(filtered.count - 1, selection + d))
+        pointerAtLastHover = NSEvent.mouseLocation
+    }
+
+    /// Where the pointer was when the selection last followed it (or moved by keyboard).
+    private var pointerAtLastHover: NSPoint?
+
+    /// Row `i` came under the pointer. Follow it only if the pointer moved: when the list
+    /// scrolls to keep the keyboard's selection in view, rows also pass under a still pointer.
+    func hovered(_ i: Int) {
+        let p = NSEvent.mouseLocation
+        guard p != pointerAtLastHover else { return }
+        pointerAtLastHover = p
+        if selection != i { selection = i }
     }
 
     private func refilter() {
