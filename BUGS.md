@@ -147,8 +147,11 @@
 
 ## נמוך
 
-- [ ] **L1. `ArtCache.pruneIfNeeded`: המונה מתאפס בכל הפעלה,** ולכן התקרה של 50 MB אולי לא נאכפת אף פעם.
+- [x] **L1. `ArtCache.pruneIfNeeded`: המונה מתאפס בכל הפעלה,** ולכן התקרה של 50 MB אולי לא נאכפת אף פעם.
   `Cache.swift:89-94`. באותו קובץ: `resourceValues` בתוך ה־comparator של `sort` (`Cache.swift:105`).
+  - **בוצע:**
+    - `ArtCache.pruneSoon()` רץ פעם אחת בכל הפעלה (מ־`start()`), על `Cache.io`.
+    - התאריך והגודל של כל קובץ נקראים פעם אחת, ורק אחר כך יש מיון.
 - [ ] **L2. ספרייה בלי פלייליסטים: `playlistsFresh` לא הופך ל־true,** וכל `poll()` מריץ סקריפט של 15 שניות.
   `PlayerModel.swift:453`, `:562`.
 - [ ] **L3. `fetchOnlineArtwork`: אין בדיקה של HTTP status, ותוצאה שלילית לא נשמרת.**

@@ -370,6 +370,7 @@ import MiniDeckCore
     }
 
     func start() {
+        ArtCache.pruneSoon()
         bridge.onResponsiveChange = { [weak self] ok in
             guard let self else { return }
             self.musicBlocked = !ok

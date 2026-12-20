@@ -93,20 +93,31 @@ enum ArtCache {
         writesSincePrune += 1
         guard writesSincePrune >= 20 else { return }
         writesSincePrune = 0
+        prune()
+    }
+
+    /// Once per launch: the count above starts from 0 each time, so someone who adds fewer than
+    /// 20 pictures per launch would otherwise never get the cache trimmed.
+    static func pruneSoon() {
+        Cache.io.async { prune() }
+    }
+
+    /// Only on `Cache.io`.
+    private static func prune() {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        guard var files = try? fm.contentsOfDirectory(at: Cache.dir("art"), includingPropertiesForKeys: keys)
+        guard let files = try? fm.contentsOfDirectory(at: Cache.dir("art"), includingPropertiesForKeys: keys)
         else { return }
-        func info(_ u: URL) -> (Date, Int) {
+        // Read each file's date and size once (not inside the sort's comparisons).
+        let entries = files.map { u -> (url: URL, date: Date, size: Int) in
             let v = try? u.resourceValues(forKeys: Set(keys))
-            return (v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+            return (u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
         }
-        var total = files.reduce(0) { $0 + info($1).1 }
+        var total = entries.reduce(0) { $0 + $1.size }
         guard total > maxDiskBytes else { return }
-        files.sort { info($0).0 < info($1).0 }   // oldest first
-        for f in files where total > maxDiskBytes {
-            total -= info(f).1
-            try? fm.removeItem(at: f)
+        for e in entries.sorted(by: { $0.date < $1.date }) where total > maxDiskBytes {   // oldest first
+            total -= e.size
+            try? fm.removeItem(at: e.url)
         }
         Log.write("art cache trimmed to \(total / 1024) KB")
     }
