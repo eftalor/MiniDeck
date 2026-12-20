@@ -300,6 +300,12 @@ final class MusicBridge: @unchecked Sendable {
     func cue(trackID: String, playlistID: String, position: Double, thenPlay: Bool,
              done: @escaping @MainActor @Sendable (String) -> Void) {
         let t = trackID.filter { $0.isHexDigit }, p = playlistID.filter { $0.isHexDigit }
+        // With no song ID, `mdCur is ""` would match while Music is still loading and report "queue".
+        guard !t.isEmpty else {
+            Log.write("cue: no song ID")
+            DispatchQueue.main.async { done("failed") }
+            return
+        }
         let pos = position.isFinite ? max(0, Int(position)) : 0
         let walk = p.isEmpty ? "" : """
             try
