@@ -187,6 +187,24 @@ import Combine
 
     private var resumePending = UserDefaults.standard.dictionary(forKey: "resume") != nil
     private var lastResumeSave = Date.distantPast
+    /// True while `bridge.cue` runs (Music muted, skipping through the playlist).
+    private(set) var cueInProgress = false
+
+    /// Start a cue; `cueInProgress` stays on until it's done.
+    private func cue(trackID: String, playlistID: String, position: Double, thenPlay: Bool,
+                     done: @escaping @MainActor (String) -> Void) {
+        cueInProgress = true
+        bridge.cue(trackID: trackID, playlistID: playlistID, position: position, thenPlay: thenPlay) { [weak self] r in
+            self?.cueInProgress = false
+            done(r)
+        }
+    }
+
+    /// At quit: a cue that's still running has Music turned down to 1; put it back now.
+    func finishCueBeforeQuit() {
+        guard cueInProgress else { return }
+        bridge.restoreVolumeBeforeQuit()
+    }
 
     /// Remember the playlist, song and position (also saved every 10 s while playing,
     /// in case MiniDeck doesn't quit cleanly).
@@ -207,8 +225,8 @@ import Combine
         resumePending = false
         loadingText = "Picking up where you left off…"
         Log.write("resuming \(r["name"] ?? "") at \(Int(r["position"] as? Double ?? 0)) s")
-        bridge.cue(trackID: track, playlistID: r["playlist"] as? String ?? "",
-                   position: r["position"] as? Double ?? 0, thenPlay: thenPlay) { [weak self] result in
+        cue(trackID: track, playlistID: r["playlist"] as? String ?? "",
+            position: r["position"] as? Double ?? 0, thenPlay: thenPlay) { [weak self] result in
             Log.write("resume: \(result)")
             self?.loadingText = nil
             self?.poll()
@@ -306,6 +324,7 @@ import Combine
                 model?.waitUntilMusicAnswers(tries: 30) {
                     guard let self = model else { return }
                     self.launching = false
+                    self.bridge.restoreVolumeIfNeeded()
                     if self.loadingText == "Starting Music…" { self.loadingText = nil }
                     self.poll()
                     let waiting = self.afterLaunch
@@ -333,7 +352,7 @@ import Combine
         bridge.onResponsiveChange = { [weak self] ok in
             guard let self else { return }
             self.musicBlocked = !ok
-            if ok { self.errorText = ""; self.pollSoon() }
+            if ok { self.errorText = ""; self.pollSoon(); self.bridge.restoreVolumeIfNeeded() }
         }
         if resumePending {
             showSavedSong()
@@ -442,7 +461,11 @@ import Combine
 
     func poll() {
         nextPollAt = Date().addingTimeInterval(pollInterval)
-        running = bridge.isMusicRunning
+        let isUp = bridge.isMusicRunning
+        // Music (re)appeared: if a resume was cut short last time, it kept the volume at 1.
+        // (While MiniDeck starts Music itself, that's done once Music answers.)
+        if isUp, !running, !launching { bridge.restoreVolumeIfNeeded() }
+        running = isUp
         guard running else {
             // Keep showing the saved song while it's waiting to be resumed.
             if !resumePending, loadingText == nil, info != TrackInfo() {
@@ -542,7 +565,7 @@ import Combine
         info.position = 0; positionStamp = Date()
         loadingText = "Loading song…"
         ensureAudible()
-        bridge.cue(trackID: t.trackID, playlistID: tracksFor, position: 0, thenPlay: true) { [weak self] result in
+        cue(trackID: t.trackID, playlistID: tracksFor, position: 0, thenPlay: true) { [weak self] result in
             Log.write("play from list: \(result)")
             self?.loadingText = nil
             self?.poll()

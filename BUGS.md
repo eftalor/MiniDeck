@@ -15,11 +15,18 @@
 
 ## חמור
 
-- [ ] **C1 ★1. הווליום של Music נשאר על 1 אם `cue` נקטע.**
+- [x] **C1 ★1. הווליום של Music נשאר על 1 אם `cue` נקטע.**
   `MusicBridge.swift:286-306`, `main.swift:192-196`, `PlayerModel.swift:107`.
   `cue` מוריד את הווליום ל־1 ומשחזר אותו רק בסוף הסקריפט. Quit של MiniDeck באמצע (ברירת המחדל היא לסגור גם את
   Music) משאיר את Music על 1, ו־`ensureAudible()` לא מתקן את זה, כי הוא בודק רק `volume < 1`.
   תיקון: לשמור את הווליום ב־UserDefaults לפני ההורדה. לשחזר כש־Music עולה, ב־Quit ואחרי `cue` שנכשל.
+  - **בוצע:**
+    - לפני הסקריפט, `cue` קורא את הווליום ושומר אותו ב־`volumeToRestore`. המפתח נמחק רק כשהסקריפט הסתיים.
+    - `restoreSavedVolume` מחזיר את הערך השמור רק אם Music עדיין על 1 או פחות. הוא רץ אחרי `cue` שלא הסתיים,
+      כש־Music מוכן אחרי הפעלה, כש־Music עונה שוב, וכש־`poll` רואה ש־Music עלה.
+    - ב־Quit בזמן `cue` נשלחים Pause ו־`set sound volume` כ־raw Apple Events, עם timeout של 2 שניות לכל אחד.
+  - **לא נבדק בהרצה:** את ה־object specifier של `set sound volume` (`core/setd`, `pVol`) בניתי ידנית. אם Music
+    דוחה אותו, השחזור קורה בהפעלה הבאה של Music.
 
 - [ ] **C2 ★2. AppleScript מפעיל את Music מחדש, עם חלון.**
   `PlayerModel.swift:616-620` (`toggleShuffle`), `:631-638` (`seek`), `:443-456` (race ב־`poll`), כל הסקריפטים

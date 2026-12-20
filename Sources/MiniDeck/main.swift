@@ -192,6 +192,7 @@ final class PlayerPanel: NSPanel {
     func applicationWillTerminate(_ notification: Notification) {
         Log.write("quit")
         model.saveResumePoint()
+        model.finishCueBeforeQuit()   // before Music quits, or it keeps the resume's volume of 1
         model.quitMusicIfWanted()
     }
 }

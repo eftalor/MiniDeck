@@ -233,6 +233,79 @@ final class MusicBridge: @unchecked Sendable {
     end mdCurrentID
     """
 
+    // MARK: - Music's volume around a cue
+
+    /// UserDefaults: Music's volume from before a `cue` turned it down to 1. Set before the cue
+    /// starts and removed once the volume is known to be back, so a cue that's cut short (MiniDeck
+    /// quit or killed, Music stuck on a message) can't leave Music nearly silent for good.
+    static let volumeToRestoreKey = "volumeToRestore"
+
+    /// Puts back the volume a cut-short `cue` saved, if Music is still at the cue's 1 (or lower).
+    /// Only on `queue`. Keeps the saved value if Music isn't running or doesn't answer.
+    private func restoreSavedVolume() {
+        guard let v = UserDefaults.standard.object(forKey: Self.volumeToRestoreKey) as? Int else { return }
+        let r = execute("""
+        if application "Music" is not running then return "not running"
+        with timeout of 5 seconds
+        tell application "Music"
+            if sound volume < 2 then
+                set sound volume to \(max(0, min(100, v)))
+                return "restored"
+            end if
+        end tell
+        end timeout
+        return "ok"
+        """)?.stringValue
+        guard r == "restored" || r == "ok" else { return }
+        UserDefaults.standard.removeObject(forKey: Self.volumeToRestoreKey)
+        if r == "restored" { Log.write("put Music's volume back to \(v) (a resume had been cut short)") }
+    }
+
+    /// Restore the volume a cut-short `cue` left behind, if any (queued behind other scripts).
+    func restoreVolumeIfNeeded() {
+        queue.async { self.restoreSavedVolume() }
+    }
+
+    /// At quit, while a `cue` is still running: pause Music and put its volume back now. The cue's
+    /// script holds `queue` and can't be stopped, so this sends raw Apple Events from the calling
+    /// thread (at most ~2 s each). Best effort: the saved volume stays, and whatever this misses is
+    /// restored the next time Music runs.
+    func restoreVolumeBeforeQuit() {
+        guard let v = UserDefaults.standard.object(forKey: Self.volumeToRestoreKey) as? Int,
+              isMusicRunning else { return }
+        Log.write("quitting during a resume: pausing Music and setting its volume back to \(v)")
+        sendNow(Self.code("hook"), Self.code("Paus"))
+        // set sound volume to v: core/setd, direct object = property 'pVol' of the application.
+        let spec = NSAppleEventDescriptor.record().coerce(toDescriptorType: Self.code("obj "))
+        spec?.setDescriptor(NSAppleEventDescriptor(typeCode: Self.code("prop")), forKeyword: Self.code("want"))
+        spec?.setDescriptor(NSAppleEventDescriptor(enumCode: Self.code("prop")), forKeyword: Self.code("form"))
+        spec?.setDescriptor(NSAppleEventDescriptor(typeCode: Self.code("pVol")), forKeyword: Self.code("seld"))
+        spec?.setDescriptor(.null(), forKeyword: Self.code("from"))
+        guard let spec else { return }
+        sendNow(Self.code("core"), Self.code("setd")) { e in
+            e.setParam(spec, forKeyword: Self.code("----"))
+            e.setParam(NSAppleEventDescriptor(int32: Int32(max(0, min(100, v)))), forKeyword: Self.code("data"))
+        }
+    }
+
+    /// Sends one Apple Event to Music from the calling thread and waits up to 2 s for the reply.
+    private func sendNow(_ eventClass: FourCharCode, _ eventID: FourCharCode,
+                         setUp: (NSAppleEventDescriptor) -> Void = { _ in }) {
+        let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
+        let event = NSAppleEventDescriptor(eventClass: eventClass, eventID: eventID,
+                                           targetDescriptor: target, returnID: -1, transactionID: 0)
+        event.setAttribute(.null(), forKeyword: Self.code("subj"))
+        setUp(event)
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply], timeout: 2)
+            if let errn = reply.paramDescriptor(forKeyword: Self.code("errn")), errn.int32Value != 0 {
+                Log.write("Music refused an event at quit: \(errn.int32Value)")
+            }
+        } catch {
+            Log.write("event at quit failed: \(error)")
+        }
+    }
+
     /// Load a song at `position` (seconds), paused unless `thenPlay`, muted while loading.
     ///
     /// Music only queues the rest of a playlist when the whole playlist is started:
@@ -279,7 +352,7 @@ final class MusicBridge: @unchecked Sendable {
                   play (first track of library playlist 1 whose persistent ID is "\(t)")
               end try
               """
-        run(Self.currentIDHandler + """
+        let source = Self.currentIDHandler + """
 
         with timeout of 90 seconds
         tell application "Music"
@@ -308,8 +381,33 @@ final class MusicBridge: @unchecked Sendable {
             return mdResult
         end tell
         end timeout
-        """, parse: { $0?.stringValue ?? "failed" }, then: done)
+        """
+        queue.async {
+            let finish = { (result: String) in DispatchQueue.main.async { done(result) } }
+            // A volume left over from a cue that was cut short goes back first, then the volume
+            // the script is about to lower is saved, so it can be put back if this cue is cut short too.
+            self.restoreSavedVolume()
+            let key = Self.volumeToRestoreKey
+            if UserDefaults.standard.object(forKey: key) == nil {
+                guard let v = self.execute(Self.volumeScript)?.stringValue.flatMap({ Int($0) }) else {
+                    Log.write("cue: couldn't read Music's volume; not cueing")
+                    return finish("failed")
+                }
+                UserDefaults.standard.set(v, forKey: key)
+            }
+            // The script puts the volume back itself when it finishes; if it didn't finish (timed
+            // out, Music stuck), restoreSavedVolume tries again and keeps the value until it can.
+            let result = self.execute(source)?.stringValue
+            if result != nil { UserDefaults.standard.removeObject(forKey: key) } else { self.restoreSavedVolume() }
+            finish(result ?? "failed")
+        }
     }
+
+    private static let volumeScript = """
+    with timeout of 5 seconds
+    tell application "Music" to return (sound volume as string)
+    end timeout
+    """
 
     // MARK: - Commands
 
