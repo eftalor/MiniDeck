@@ -638,7 +638,7 @@ import MiniDeckCore
     /// Play `p`, or the picker's highlighted playlist.
     func choosePlaylist(_ p: Playlist? = nil) {
         guard let pick = p ?? picker.selected else { return }
-        picker.isOpen = false
+        picker.close()
         if !isCurrent(pick) || !info.isPlaying { play(pick) }
     }
 

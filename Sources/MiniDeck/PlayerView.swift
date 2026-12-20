@@ -506,7 +506,7 @@ struct PlaylistMenu: View {
                         placeholder: "Search \(picker.playlists.count) playlists",
                         onMove: picker.move,
                         onSubmit: { model.choosePlaylist() },
-                        onCancel: { picker.isOpen = false })
+                        onCancel: { picker.close() })
                 .frame(width: 244, height: 22)
             // Fixed height: resizing a popover while typing crashes AppKit.
             ZStack {

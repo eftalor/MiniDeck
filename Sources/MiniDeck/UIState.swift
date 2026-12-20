@@ -31,8 +31,20 @@ import MiniDeckCore
         didSet {
             guard isOpen, !oldValue else { return }
             pointerAtLastHover = NSEvent.mouseLocation   // a row under the still pointer isn't a hover
+            // The search field makes MiniDeck the active app to get the typing; remember who was.
+            let front = NSWorkspace.shared.frontmostApplication
+            previousApp = front == NSRunningApplication.current ? nil : front
             onOpen?()
         }
+    }
+    private var previousApp: NSRunningApplication?
+
+    /// Close after a pick or Esc, and give the keyboard back to the app that had it. (When the
+    /// popover closes because of a click elsewhere, that click already chose the active app.)
+    func close() {
+        isOpen = false
+        if let app = previousApp, NSApp.isActive { app.activate() }
+        previousApp = nil
     }
     @Published var playlists: [Playlist] {
         didSet { refilter() }
