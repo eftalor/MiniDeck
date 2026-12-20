@@ -11,6 +11,9 @@ import MiniDeckCore
     let picker = PlaylistPicker(playlists: PlaylistCache.load())
     private var playlistsFresh = false
     private var playlistsLoading = false
+    /// After an empty answer, polls ask again only from this time on (a library with no
+    /// playlists at all always answers empty).
+    private var playlistsRetryAt = Date.distantPast
     @Published var running = false
     @Published var errorText = ""
     /// The pointer is over the close and minimize buttons (only those buttons watch it).
@@ -504,7 +507,7 @@ import MiniDeckCore
             }
             return
         }
-        if !playlistsFresh { refreshPlaylists() }
+        if !playlistsFresh, Date() >= playlistsRetryAt { refreshPlaylists() }
         guard !polling else { return }
         polling = true
         bridge.status { [weak self] new in
@@ -618,7 +621,9 @@ import MiniDeckCore
         bridge.playlists { [weak self] list in
             guard let self else { return }
             self.playlistsLoading = false
-            guard !list.isEmpty else { return }   // Music still loading its library: keep the cached list
+            // Music still loading its library (or there are no playlists): keep the cached list,
+            // and let polls ask again in a minute rather than every time.
+            guard !list.isEmpty else { self.playlistsRetryAt = Date().addingTimeInterval(60); return }
             self.playlistsFresh = true
             if list != self.picker.playlists { self.picker.playlists = list; PlaylistCache.save(list) }
         }
