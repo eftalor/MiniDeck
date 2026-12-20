@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageIO
+import MiniDeckCore
 
 /// Small on-disk caches in ~/Library/Caches/local.minideck, so things already seen show up
 /// instantly and don't have to be asked of Music (or the internet) again.

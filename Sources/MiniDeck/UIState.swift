@@ -1,4 +1,5 @@
 import Foundation
+import MiniDeckCore
 
 // Small observable pieces kept apart from PlayerModel. With ObservableObject, any change to
 // any @Published property rebuilds every view that watches the object. These change often

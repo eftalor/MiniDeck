@@ -1,26 +1,7 @@
 import AppKit
+import MiniDeckCore
 
-/// Music's player state. Music also reports "fast forwarding" and "rewinding"; those count as paused.
-enum PlayerState: String, Sendable {
-    case playing, paused, stopped
-    init(music s: String) { self = PlayerState(rawValue: s.lowercased()) ?? .paused }
-}
-
-struct TrackInfo: Equatable, Sendable {
-    var state = PlayerState.stopped
-    var name = ""
-    var artist = ""
-    var album = ""
-    var duration: Double = 0
-    var position: Double = 0
-    var trackID = ""
-    var playlist = ""
-    var playlistID = ""
-    var shuffle = false
-    /// Music's own volume, 0...100 (-1 when unknown).
-    var volume = -1
-    var isPlaying: Bool { state == .playing }
-}
+// PlayerState, TrackInfo, QueueTrack and the parsers are in MiniDeckCore.
 
 struct Playlist: Identifiable, Hashable, Codable, Sendable {
     let id: String   // Music.app persistent ID
@@ -140,19 +121,9 @@ final class MusicBridge: @unchecked Sendable {
     /// nil means the script failed (see the log) or Music isn't running; keep the last known state then.
     func status(_ done: @escaping @MainActor @Sendable (TrackInfo?) -> Void) {
         run(Self.statusScript, parse: { d -> TrackInfo? in
-            var info = TrackInfo()
             guard let s = d?.stringValue, !s.isEmpty else { return nil }
             MusicBridge.logRawOccasionally(s)
-            let f = s.components(separatedBy: "\u{1F}")
-            func num(_ i: Int) -> Double { i < f.count ? Double(f[i].replacingOccurrences(of: ",", with: ".")) ?? 0 : 0 }
-            func str(_ i: Int) -> String { i < f.count ? f[i] : "" }
-            info.state = PlayerState(music: str(0))
-            info.shuffle = str(1) == "true"
-            info.name = str(2); info.artist = str(3); info.album = str(4)
-            info.duration = num(5) / 1000; info.position = num(6) / 1000
-            info.trackID = str(7); info.playlist = str(8); info.playlistID = str(9)
-            info.volume = Int(str(10)) ?? -1
-            return info
+            return MusicParse.status(s)
         }, then: done)
     }
 
@@ -217,18 +188,8 @@ final class MusicBridge: @unchecked Sendable {
         end tell
         end timeout
         """, parse: { d -> TrackList? in
-            guard let s = d?.stringValue else { return nil }
-            let parts = s.components(separatedBy: "\u{1D}")
-            guard parts.count == 4 else { return nil }
-            let ids = parts[1].components(separatedBy: "\u{1E}")
-            let names = parts[2].components(separatedBy: "\u{1E}")
-            let artists = parts[3].components(separatedBy: "\u{1E}")
-            guard !parts[1].isEmpty, ids.count == names.count, ids.count == artists.count else {
-                return TrackList(playlistID: parts[0], tracks: [])
-            }
-            return TrackList(playlistID: parts[0], tracks: ids.indices.map {
-                QueueTrack(id: $0, trackID: ids[$0], name: names[$0], artist: artists[$0])
-            })
+            guard let s = d?.stringValue, let r = MusicParse.tracks(s) else { return nil }
+            return TrackList(playlistID: r.playlistID, tracks: r.tracks)
         }, then: done)
     }
 

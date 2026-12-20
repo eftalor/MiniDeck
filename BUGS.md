@@ -86,10 +86,15 @@
 - [ ] **M4. `Fuzzy.match` מחזיר false negatives** (אין backtracking).
   `PlayerModel.swift:661-676`. דוגמה: `match("cak", "Classic Rock Anthems")` מחזיר `nil`.
 
-- [ ] **M5. אין בדיקות בכלל.**
+- [x] **M5. אין בדיקות בכלל.**
   `Package.swift`.
   ב־Command Line Tools אין XCTest, ו־Swift Testing מבוסס macros. החלופה: executable target בשם `core-checks` מעל
   library קטנה (`MiniDeckCore`), שרץ ב־`swift run core-checks`.
+  - **בוצע:** `Sources/MiniDeckCore` מכיל את `PlayerState`, `TrackInfo`, `QueueTrack`, `Fuzzy`, את הפרסור של
+    `status` ו־`tracks` (`MusicParse`), ואת `Placement.anchored`. `Sources/CoreChecks` כולל 41 בדיקות: Fuzzy (כולל
+    ß ו־ﬁ), status (מלא, stopped, פסיק עשרוני, שדות חסרים, ריק), tracks (ספירות לא תואמות), ו־anchored בארבע הפינות.
+    `swift run core-checks` יוצא עם 1 כשבדיקה נכשלת. `swift test` מחזיר "no tests found", כי אין test target.
+  - **לא בוצע:** `protocol MusicControlling` ו־fake bridge ל־`PlayerModel`. זה refactor גדול יותר, ראו R2.
 
 - [ ] **M6. אין טיפול בהרשאת Automation (‎-1743).**
   `MusicBridge.swift:64-71`, `PlayerModel.swift:460-462`.

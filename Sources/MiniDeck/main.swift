@@ -1,4 +1,5 @@
 import AppKit
+import MiniDeckCore
 import SwiftUI
 
 final class PlayerPanel: NSPanel {
@@ -126,7 +127,7 @@ final class PlayerPanel: NSPanel {
             guard let host = panel.contentView else { placing = false; return }
             host.layoutSubtreeIfNeeded()
             let size = host.fittingSize
-            var tl = Self.anchored(old, size, in: screen?.visibleFrame ?? old)
+            var tl = Placement.anchored(old, size, in: screen?.visibleFrame ?? old)
             if let saved = savedTopLeft(compact: model.compact), Self.onSomeScreen(saved, size) { tl = saved }
             panel.setFrame(NSRect(x: tl.x, y: tl.y - size.height, width: size.width, height: size.height),
                            display: true)
@@ -135,17 +136,6 @@ final class PlayerPanel: NSPanel {
             saveTopLeft()
             if model.compact, let s = panel.screen { model.stripHeight = Self.menuBarHeight(s) }
         }}
-    }
-
-    /// Top-left for a window of `size` that keeps `old`'s corner nearest the screen edges.
-    static func anchored(_ old: NSRect, _ size: NSSize, in vf: NSRect) -> NSPoint {
-        let left = old.minX - vf.minX <= vf.maxX - old.maxX
-        let top = vf.maxY - old.maxY <= old.minY - vf.minY
-        var x = left ? old.minX : old.maxX - size.width
-        var y = top ? old.maxY : old.minY + size.height
-        x = min(max(x, vf.minX), vf.maxX - size.width)
-        y = min(max(y, vf.minY + size.height), vf.maxY)
-        return NSPoint(x: x, y: y)
     }
 
     func windowDidMove(_ notification: Notification) { saveTopLeft() }

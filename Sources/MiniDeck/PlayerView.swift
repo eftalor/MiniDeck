@@ -1,3 +1,4 @@
+import MiniDeckCore
 import SwiftUI
 
 /// The window's background: Liquid Glass (macOS 26+) when `glass` is on,
