@@ -480,6 +480,8 @@ import Combine
             guard let self else { return }
             self.polling = false
             guard let new else {
+                // Music quit while the status was waiting in the queue: not an error.
+                if !self.bridge.isMusicRunning { self.running = false; return }
                 self.errorText = self.musicBlocked
                     ? "Music isn't answering. It may be showing a message: click to show Music"
                     : "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)"
@@ -638,7 +640,8 @@ import Combine
     }
     func toggleShuffle() {
         info.shuffle.toggle()   // instant feedback; the next status poll confirms it
-        bridge.setShuffle(info.shuffle)
+        let on = info.shuffle
+        withMusic { [weak self] in self?.bridge.setShuffle(on) }
         pollSoon()
     }
     func previous() { withMusic { [weak self] in self?.bridge.previous() }; pollSoon() }
@@ -656,7 +659,14 @@ import Combine
         let t = max(0, min(1, fraction)) * info.duration
         info.position = t
         positionStamp = Date()
-        bridge.seek(to: t)
+        // The saved song is on screen but not loaded in Music yet: move the spot the resume
+        // starts from, rather than starting Music to seek in whatever song it has.
+        if resumePending, var r = UserDefaults.standard.dictionary(forKey: "resume") {
+            r["position"] = t
+            UserDefaults.standard.set(r, forKey: "resume")
+            return
+        }
+        withMusic { [weak self] in self?.bridge.seek(to: t) }
         pollSoon(in: 1.5)
     }
 }

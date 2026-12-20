@@ -28,13 +28,20 @@
   - **לא נבדק בהרצה:** את ה־object specifier של `set sound volume` (`core/setd`, `pVol`) בניתי ידנית. אם Music
     דוחה אותו, השחזור קורה בהפעלה הבאה של Music.
 
-- [ ] **C2 ★2. AppleScript מפעיל את Music מחדש, עם חלון.**
+- [x] **C2 ★2. AppleScript מפעיל את Music מחדש, עם חלון.**
   `PlayerModel.swift:616-620` (`toggleShuffle`), `:631-638` (`seek`), `:443-456` (race ב־`poll`), כל הסקריפטים
   ב־`MusicBridge.swift`.
   `seek` ו־`toggleShuffle` לא עוברים דרך `withMusic`. גרירת פס ההתקדמות כש־Music סגור, ובחלון מוצג השיר השמור,
   פותחת את Music בחזית. גם סקריפט שממתין בתור אחרי ש־Music נסגר מפעיל אותו מחדש.
-  תיקון: שני הפעולות יעברו דרך `withMusic`. בכל סקריפט תהיה שורת פתיחה
+  תיקון: שתי הפעולות יעברו דרך `withMusic`. בכל סקריפט תהיה שורת פתיחה
   `if application "Music" is not running then return ""`.
+  - **בוצע:**
+    - הבדיקה נוספה לכל סקריפט: status, artwork, playlists, tracks, `cue`, קריאת הווליום ו־`command`.
+    - `status` מחזיר nil על תשובה ריקה. אם בזמן הזה Music כבר לא רץ, `poll` לא מציג שגיאה.
+    - `toggleShuffle` ו־`seek` עוברים דרך `withMusic`.
+    - `seek` בזמן שהשיר השמור מוצג ועוד לא נטען מעדכן את נקודת ה־resume, בלי להפעיל את Music.
+  - **נשאר:** אם Music נסגר באמצע הלולאה של `cue`, שורות השחזור בסוף הסקריפט עלולות להפעיל אותו מחדש. זה נדיר
+    ודורש בדיקה בהרצה (ראו M11 ו־R10).
 
 - [ ] **C3 ★4. Fallback כפול באירועי transport.**
   `MusicBridge.swift:343-354`.

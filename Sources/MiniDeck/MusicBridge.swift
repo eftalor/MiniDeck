@@ -89,7 +89,11 @@ final class MusicBridge: @unchecked Sendable {
 
     // MARK: - Queries
 
+    // Every script starts by checking that Music is running (a check that doesn't launch it):
+    // `tell application "Music"` launches a closed Music, with its window in front. A script
+    // can sit in the queue while Music quits, so the earlier isMusicRunning check isn't enough.
     private static let statusScript = """
+    if application "Music" is not running then return ""
     with timeout of 5 seconds
     tell application "Music"
         set mdSep to character id 31
@@ -128,11 +132,11 @@ final class MusicBridge: @unchecked Sendable {
         Log.write("status raw: " + raw.replacingOccurrences(of: "\u{1F}", with: " | "))
     }
 
-    /// nil means the script failed (see the log); keep the last known state then.
+    /// nil means the script failed (see the log) or Music isn't running; keep the last known state then.
     func status(_ done: @escaping @MainActor @Sendable (TrackInfo?) -> Void) {
         run(Self.statusScript, parse: { d -> TrackInfo? in
             var info = TrackInfo()
-            guard let s = d?.stringValue else { return nil }
+            guard let s = d?.stringValue, !s.isEmpty else { return nil }
             MusicBridge.logRawOccasionally(s)
             let f = s.components(separatedBy: "\u{1F}")
             func num(_ i: Int) -> Double { i < f.count ? Double(f[i].replacingOccurrences(of: ",", with: ".")) ?? 0 : 0 }
@@ -150,6 +154,7 @@ final class MusicBridge: @unchecked Sendable {
     /// The current song's cover as image file data (nil if it has none).
     func artwork(_ done: @escaping @MainActor @Sendable (Data?) -> Void) {
         run("""
+        if application "Music" is not running then return ""
         with timeout of 5 seconds
         tell application "Music"
             try
@@ -168,6 +173,7 @@ final class MusicBridge: @unchecked Sendable {
 
     func playlists(_ done: @escaping @MainActor @Sendable ([Playlist]) -> Void) {
         run("""
+        if application "Music" is not running then return ""
         with timeout of 15 seconds
         tell application "Music"
             set mdOut to ""
@@ -192,6 +198,7 @@ final class MusicBridge: @unchecked Sendable {
 
     func tracks(_ done: @escaping @MainActor @Sendable (TrackList?) -> Void) {
         run("""
+        if application "Music" is not running then return ""
         with timeout of 20 seconds
         tell application "Music"
             set mdPl to current playlist
@@ -354,6 +361,7 @@ final class MusicBridge: @unchecked Sendable {
               """
         let source = Self.currentIDHandler + """
 
+        if application "Music" is not running then return "failed"
         with timeout of 90 seconds
         tell application "Music"
             set mdVol to sound volume
@@ -404,6 +412,7 @@ final class MusicBridge: @unchecked Sendable {
     }
 
     private static let volumeScript = """
+    if application "Music" is not running then return ""
     with timeout of 5 seconds
     tell application "Music" to return (sound volume as string)
     end timeout
@@ -413,8 +422,10 @@ final class MusicBridge: @unchecked Sendable {
 
     /// Fire-and-forget: don't wait for Music to finish (starting a playlist can
     /// take seconds, and waiting would stall every status update behind it).
+    /// Does nothing if Music isn't running (it would launch it, window in front).
     private func command(_ cmd: String) {
         run("""
+        if application "Music" is not running then return
         tell application "Music"
             ignoring application responses
                 \(cmd)
