@@ -171,8 +171,11 @@
   `PlayerModel.swift:445`, `:465`, `main.swift:73`, `PlayerView.swift:515`.
   - **בוצע:** `PlayerModel.setIfChanged(\.x, value)` משמש עכשיו ל־`running`, `errorText`, `musicBlocked`,
     `automationDenied` ו־`windowVisible`. את `picker.selection` טיפלתי ב־M9.
-- [ ] **L7. `onResponsiveChange` נכתב ב־main ונקרא ב־`queue`, בלי סנכרון.**
+- [x] **L7. `onResponsiveChange` נכתב ב־main ונקרא ב־`queue`, בלי סנכרון.**
   `MusicBridge.swift:46`, `:68`, `PlayerModel.swift:333`.
+  - **בוצע:** שני ה־callbacks, `onResponsiveChange` ו־`onAutomationDenied` מ־M6, הם עכשיו `private`. הם נקבעים דרך
+    `setCallbacks`, שכותב אותם ב־`queue`, לפני כל סקריפט שנכנס לתור אחריו.
+  - **לא בוצע:** הפיכת ה־bridge ל־`actor`, ראו R11.
 - [ ] **L8. שום דבר לא אוכף ש־`cache` ו־`unresponsive` נגישים רק מ־`queue`** (`dispatchPrecondition`).
   `MusicBridge.swift:53`.
 - [ ] **L9. `Cache.dir()` קורא ל־`createDirectory` בכל קריאה.**

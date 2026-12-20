@@ -16,18 +16,27 @@ struct Playlist: Identifiable, Hashable, Codable, Sendable {
 /// Talks to Music.app through AppleScript. All scripts run on one serial queue
 /// (NSAppleScript is not safe to run concurrently).
 ///
-/// `@unchecked Sendable`: `cache` and `unresponsive` are only touched on `queue`, and
-/// `onResponsiveChange` is set once at startup and only called on the main thread.
+/// `@unchecked Sendable`: `cache`, `unresponsive` and the two callbacks are only touched on
+/// `queue` (the callbacks are set through `setCallbacks`, which hops there).
 final class MusicBridge: @unchecked Sendable {
     static let bundleID = "com.apple.Music"
     private let queue = DispatchQueue(label: "minideck.applescript")
     private var cache: [String: NSAppleScript] = [:]
-    /// Called (on main) with true when Music stops answering in time, false when it answers again.
+    /// Called (on main) with false when Music stops answering in time, true when it answers again.
     /// Music stops answering while it shows a message (for example about its volume being at 0).
-    var onResponsiveChange: (@MainActor @Sendable (Bool) -> Void)?
+    private var onResponsiveChange: (@MainActor @Sendable (Bool) -> Void)?
     /// Called (on main) when macOS refuses to let MiniDeck control Music.
-    var onAutomationDenied: (@MainActor @Sendable () -> Void)?
+    private var onAutomationDenied: (@MainActor @Sendable () -> Void)?
     private var unresponsive = false
+
+    /// Set the callbacks above. They're stored on `queue`, ahead of any script queued after this.
+    func setCallbacks(responsive: @escaping @MainActor @Sendable (Bool) -> Void,
+                      automationDenied: @escaping @MainActor @Sendable () -> Void) {
+        queue.async {
+            self.onResponsiveChange = responsive
+            self.onAutomationDenied = automationDenied
+        }
+    }
 
     var isMusicRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty

@@ -374,16 +374,15 @@ import MiniDeckCore
 
     func start() {
         ArtCache.pruneSoon()
-        bridge.onResponsiveChange = { [weak self] ok in
+        bridge.setCallbacks(responsive: { [weak self] ok in
             guard let self else { return }
             self.setIfChanged(\.musicBlocked, !ok)
             if ok { self.setIfChanged(\.errorText, ""); self.pollSoon(); self.bridge.restoreVolumeIfNeeded() }
-        }
-        bridge.onAutomationDenied = { [weak self] in
+        }, automationDenied: { [weak self] in
             guard let self, !self.automationDenied else { return }
             Log.write("not allowed to control Music (Privacy & Security > Automation)")
             self.automationDenied = true
-        }
+        })
         if resumePending {
             showSavedSong()
             loadingText = "Picking up where you left off…"
