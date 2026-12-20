@@ -455,14 +455,22 @@ final class MusicBridge: @unchecked Sendable {
                                                targetDescriptor: target, returnID: -1, transactionID: 0)
             // AppleScript always adds an empty "subject"; some commands need it.
             event.setAttribute(.null(), forKeyword: Self.code("subj"))
+            // The AppleScript fallback is only for an event Music never got or doesn't handle. One that
+            // timed out is already in Music's queue and runs once Music is free (say, after its message
+            // is dismissed): sending the command again would undo a play/pause or skip two songs.
             do {
                 // Wait for Music's answer (on this queue only) so a refusal isn't silent.
                 let reply = try event.sendEvent(options: [.waitForReply], timeout: 3)
                 if let errn = reply.paramDescriptor(forKeyword: Self.code("errn")), errn.int32Value != 0 {
+                    let code = errn.int32Value
                     let msg = reply.paramDescriptor(forKeyword: Self.code("errs"))?.stringValue ?? ""
-                    Log.write("Music refused direct \(eventID): \(errn.int32Value) \(msg); using AppleScript")
-                    self.command(fallback)
+                    // -1708: event not handled, -1717: no handler for it.
+                    let unhandled = code == -1708 || code == -1717
+                    Log.write("Music refused direct \(eventID): \(code) \(msg)\(unhandled ? "; using AppleScript" : "")")
+                    if unhandled { self.command(fallback) }
                 }
+            } catch let e as NSError where e.code == -1712 {
+                Log.write("direct \(eventID) timed out; not resending (Music runs it once it's free)")
             } catch {
                 Log.write("direct \(eventID) failed (\(error)); using AppleScript")
                 self.command(fallback)
