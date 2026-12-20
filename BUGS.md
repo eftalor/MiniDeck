@@ -77,9 +77,11 @@
   - **לא בוצע:** מעבר ל־raw Apple Events עבור volume ו־position. זה דורש בדיקה מול Music, ו־`cacheable` כבר עוצר
     את הדליפה.
 
-- [ ] **M3. `next()`/`previous()` לא מאפסים את `resumePending`.**
+- [x] **M3. `next()`/`previous()` לא מאפסים את `resumePending`.**
   `PlayerModel.swift:607-621`, `:600`, `:194`.
   Next ואחריו Play חוזר לשיר השמור. כל עוד הדגל דלוק, `saveResumePoint` לא שומר כלום.
+  - **בוצע:** שתי הפעולות מאפסות את הדגל, כמו `play(playlist)`. בזמן טעינה הן נכנסות קודם לתור (M1), ושם ה־resume
+    כבר איפס אותו.
 
 - [ ] **M4. `Fuzzy.match` מחזיר false negatives** (אין backtracking).
   `PlayerModel.swift:661-676`. דוגמה: `match("cak", "Classic Rock Anthems")` מחזיר `nil`.

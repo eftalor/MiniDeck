@@ -645,6 +645,8 @@ import Combine
     }
     func next() {
         if loadingText != nil { afterLoading.append { [weak self] in self?.next() }; return }
+        // The user moved on from the saved song: a later Play mustn't jump back to it.
+        resumePending = false
         let before = info.trackID
         withMusic { [weak self] in self?.bridge.next() }
         pollSoon()
@@ -661,6 +663,7 @@ import Combine
     }
     func previous() {
         if loadingText != nil { afterLoading.append { [weak self] in self?.previous() }; return }
+        resumePending = false   // as in next()
         withMusic { [weak self] in self?.bridge.previous() }
         pollSoon()
     }
