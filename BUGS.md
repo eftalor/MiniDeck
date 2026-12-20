@@ -176,8 +176,10 @@
   - **בוצע:** שני ה־callbacks, `onResponsiveChange` ו־`onAutomationDenied` מ־M6, הם עכשיו `private`. הם נקבעים דרך
     `setCallbacks`, שכותב אותם ב־`queue`, לפני כל סקריפט שנכנס לתור אחריו.
   - **לא בוצע:** הפיכת ה־bridge ל־`actor`, ראו R11.
-- [ ] **L8. שום דבר לא אוכף ש־`cache` ו־`unresponsive` נגישים רק מ־`queue`** (`dispatchPrecondition`).
+- [x] **L8. שום דבר לא אוכף ש־`cache` ו־`unresponsive` נגישים רק מ־`queue`** (`dispatchPrecondition`).
   `MusicBridge.swift:53`.
+  - **בוצע:** `dispatchPrecondition(condition: .onQueue(queue))` בתחילת `execute`. הבדיקה פעילה גם ב־release,
+    כמו `precondition`, אבל זולה. בדקתי בקוד שכל הקריאות ל־`execute` עוברות דרך `queue.async`.
 - [ ] **L9. `Cache.dir()` קורא ל־`createDirectory` בכל קריאה.**
   `Cache.swift:14-18`.
 - [ ] **L10. `ArtCache.store` שומר קודם ב־`NSCache` את התמונה המקורית, בגודל מלא.**

@@ -45,6 +45,8 @@ final class MusicBridge: @unchecked Sendable {
     /// `cacheable`: keep the compiled script for next time. Only for fixed scripts: one with a value
     /// in it (a volume, a position, an ID) would add a compiled copy per value, kept forever.
     private func execute(_ source: String, cacheable: Bool = true) -> NSAppleEventDescriptor? {
+        // `cache`, `unresponsive` and NSAppleScript itself are only safe on `queue`. (A cheap check.)
+        dispatchPrecondition(condition: .onQueue(queue))
         let script: NSAppleScript
         if let s = cache[source] { script = s } else {
             guard let s = NSAppleScript(source: source) else { return nil }
