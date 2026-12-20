@@ -167,8 +167,10 @@
   - **בוצע:** אם אחרי הסינון ל־hex ה־ID ריק, `cue` מחזיר `"failed"` בלי להריץ סקריפט.
 - [ ] **L5. `currentTrackIndex` מסמן את המופע הראשון של שיר שמופיע פעמיים.**
   `PlayerModel.swift:43-45`.
-- [ ] **L6. churn של `objectWillChange`: השמות `@Published` בלי שינוי בערך.**
+- [x] **L6. churn של `objectWillChange`: השמות `@Published` בלי שינוי בערך.**
   `PlayerModel.swift:445`, `:465`, `main.swift:73`, `PlayerView.swift:515`.
+  - **בוצע:** `PlayerModel.setIfChanged(\.x, value)` משמש עכשיו ל־`running`, `errorText`, `musicBlocked`,
+    `automationDenied` ו־`windowVisible`. את `picker.selection` טיפלתי ב־M9.
 - [ ] **L7. `onResponsiveChange` נכתב ב־main ונקרא ב־`queue`, בלי סנכרון.**
   `MusicBridge.swift:46`, `:68`, `PlayerModel.swift:333`.
 - [ ] **L8. שום דבר לא אוכף ש־`cache` ו־`unresponsive` נגישים רק מ־`queue`** (`dispatchPrecondition`).

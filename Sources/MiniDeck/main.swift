@@ -71,7 +71,7 @@ final class PlayerPanel: NSPanel {
         ) { [weak self] _ in
             MainActor.assumeIsolated {   // delivered on the main queue
                 guard let self else { return }
-                self.model.windowVisible = self.panel.occlusionState.contains(.visible)
+                self.model.setIfChanged(\.windowVisible, self.panel.occlusionState.contains(.visible))
             }
         }
         model.start()

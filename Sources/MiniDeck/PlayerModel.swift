@@ -376,8 +376,8 @@ import MiniDeckCore
         ArtCache.pruneSoon()
         bridge.onResponsiveChange = { [weak self] ok in
             guard let self else { return }
-            self.musicBlocked = !ok
-            if ok { self.errorText = ""; self.pollSoon(); self.bridge.restoreVolumeIfNeeded() }
+            self.setIfChanged(\.musicBlocked, !ok)
+            if ok { self.setIfChanged(\.errorText, ""); self.pollSoon(); self.bridge.restoreVolumeIfNeeded() }
         }
         bridge.onAutomationDenied = { [weak self] in
             guard let self, !self.automationDenied else { return }
@@ -493,13 +493,19 @@ import MiniDeckCore
         }
     }
 
+    /// Assign only when the value changes: any assignment to a @Published property (even of the
+    /// same value) rebuilds every view watching the model.
+    func setIfChanged<T: Equatable>(_ property: ReferenceWritableKeyPath<PlayerModel, T>, _ value: T) {
+        if self[keyPath: property] != value { self[keyPath: property] = value }
+    }
+
     func poll() {
         nextPollAt = Date().addingTimeInterval(pollInterval)
         let isUp = bridge.isMusicRunning
         // Music (re)appeared: if a resume was cut short last time, it kept the volume at 1.
         // (While MiniDeck starts Music itself, that's done once Music answers.)
         if isUp, !running, !launching { bridge.restoreVolumeIfNeeded() }
-        running = isUp
+        setIfChanged(\.running, isUp)
         guard running else {
             // Keep showing the saved song while it's waiting to be resumed.
             if !resumePending, loadingText == nil, info != TrackInfo() {
@@ -515,16 +521,16 @@ import MiniDeckCore
             self.polling = false
             guard let new else {
                 // Music quit while the status was waiting in the queue: not an error.
-                if !self.bridge.isMusicRunning { self.running = false; return }
-                self.errorText = self.automationDenied
+                if !self.bridge.isMusicRunning { self.setIfChanged(\.running, false); return }
+                self.setIfChanged(\.errorText, self.automationDenied
                     ? "MiniDeck isn't allowed to control Music (Privacy & Security > Automation)"
                     : self.musicBlocked
                     ? "Music isn't answering. It may be showing a message: click to show Music"
-                    : "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)"
+                    : "Can't read Music's status (see ~/Library/Logs/MiniDeck.log)")
                 return
             }
-            if self.automationDenied { self.automationDenied = false }
-            self.errorText = ""
+            self.setIfChanged(\.automationDenied, false)
+            self.setIfChanged(\.errorText, "")
             // While starting or resuming, Music's half-ready state would flash "Not playing".
             guard self.loadingText == nil else { return }
             self.update(with: new)
