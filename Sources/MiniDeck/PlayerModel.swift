@@ -18,14 +18,21 @@ import Combine
     @Published var loadingText: String? {
         didSet {
             // Play was pressed while loading: play now that it's ready.
-            if loadingText == nil, oldValue != nil, playAfterLoading {
+            guard loadingText == nil, oldValue != nil else { return }
+            if playAfterLoading {
                 playAfterLoading = false
                 ensureAudible()
                 bridge.play()
             }
+            let waiting = afterLoading
+            afterLoading = []
+            waiting.forEach { $0() }
         }
     }
     private var playAfterLoading = false
+    /// Next/previous pressed while loading, run once it's done. During a resume they'd land in
+    /// the middle of its skip loop.
+    private var afterLoading: [() -> Void] = []
 
     /// Song list below the player.
     @Published var showQueue = UserDefaults.standard.bool(forKey: "showQueue") {
@@ -221,7 +228,10 @@ import Combine
     /// Load the saved song paused (or playing, if `thenPlay`). Used once per launch.
     func resume(thenPlay: Bool, completion: (() -> Void)? = nil) {
         guard resumePending, let r = UserDefaults.standard.dictionary(forKey: "resume"),
-              let track = r["track"] as? String else { resumePending = false; completion?(); return }
+              let track = r["track"] as? String else {
+            // (A playlist was chosen meanwhile, say.) Don't leave the resume spinner up.
+            resumePending = false; loadingText = nil; completion?(); return
+        }
         resumePending = false
         loadingText = "Picking up where you left off…"
         Log.write("resuming \(r["name"] ?? "") at \(Int(r["position"] as? Double ?? 0)) s")
@@ -358,9 +368,13 @@ import Combine
             showSavedSong()
             loadingText = "Picking up where you left off…"
         }
-        // Never leave the spinner up if Music doesn't respond.
+        // Never leave the spinner up if Music doesn't respond. A cue is left alone: a cold start
+        // can take ~14 s before it even begins, and it clears the spinner itself when it ends
+        // (its script gives up after 90 s). Clearing it early would show the songs it skips
+        // through and let the buttons act in the middle of it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
             guard let self, self.loadingText != nil else { return }
+            if self.cueInProgress { Log.write("still resuming after 25 s"); return }
             Log.write("gave up waiting for Music")
             self.loadingText = nil
             self.poll()
@@ -630,6 +644,7 @@ import Combine
         pollSoon(in: 1.6)   // after the 1.5 s hold, confirm the real state
     }
     func next() {
+        if loadingText != nil { afterLoading.append { [weak self] in self?.next() }; return }
         let before = info.trackID
         withMusic { [weak self] in self?.bridge.next() }
         pollSoon()
@@ -644,7 +659,11 @@ import Combine
         withMusic { [weak self] in self?.bridge.setShuffle(on) }
         pollSoon()
     }
-    func previous() { withMusic { [weak self] in self?.bridge.previous() }; pollSoon() }
+    func previous() {
+        if loadingText != nil { afterLoading.append { [weak self] in self?.previous() }; return }
+        withMusic { [weak self] in self?.bridge.previous() }
+        pollSoon()
+    }
     func play(_ p: Playlist) {
         Log.write("play playlist \(p.name)")
         resumePending = false
