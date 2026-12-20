@@ -1,0 +1,132 @@
+# MiniDeck: רשימת עבודה מסקירת הקוד
+
+מקור: סקירת קוד של מפתח Swift בכיר מ־2026-12-20, על הקוד ב־`d09f0ba`. מספרי השורות מתייחסים ל־`d09f0ba`.
+
+מקרא:
+- `[ ]` פתוח.
+- `[x]` תוקן. ליד הסעיף מופיע הקומיט.
+- `[-]` דולג. ליד הסעיף מופיעה הסיבה.
+- ★ אחד מחמשת התיקונים החשובים בסקירה (סעיף 7). אותם מטפלים ראשונים.
+
+סדר העבודה: קודם ★1 עד ★5, אחר כך החמורים שנשארו, אחר כך בינוני ונמוך. כל סעיף בקומיט נפרד.
+אחרי כל תיקון `swift build` חייב לעבור.
+
+---
+
+## חמור
+
+- [ ] **C1 ★1. הווליום של Music נשאר על 1 אם `cue` נקטע.**
+  `MusicBridge.swift:286-306`, `main.swift:192-196`, `PlayerModel.swift:107`.
+  `cue` מוריד את הווליום ל־1 ומשחזר אותו רק בסוף הסקריפט. Quit של MiniDeck באמצע (ברירת המחדל היא לסגור גם את
+  Music) משאיר את Music על 1, ו־`ensureAudible()` לא מתקן את זה, כי הוא בודק רק `volume < 1`.
+  תיקון: לשמור את הווליום ב־UserDefaults לפני ההורדה. לשחזר כש־Music עולה, ב־Quit ואחרי `cue` שנכשל.
+
+- [ ] **C2 ★2. AppleScript מפעיל את Music מחדש, עם חלון.**
+  `PlayerModel.swift:616-620` (`toggleShuffle`), `:631-638` (`seek`), `:443-456` (race ב־`poll`), כל הסקריפטים
+  ב־`MusicBridge.swift`.
+  `seek` ו־`toggleShuffle` לא עוברים דרך `withMusic`. גרירת פס ההתקדמות כש־Music סגור, ובחלון מוצג השיר השמור,
+  פותחת את Music בחזית. גם סקריפט שממתין בתור אחרי ש־Music נסגר מפעיל אותו מחדש.
+  תיקון: שני הפעולות יעברו דרך `withMusic`. בכל סקריפט תהיה שורת פתיחה
+  `if application "Music" is not running then return ""`.
+
+- [ ] **C3 ★4. Fallback כפול באירועי transport.**
+  `MusicBridge.swift:343-354`.
+  אחרי timeout (‎-1712) נשלח גם AppleScript, אבל האירוע המקורי כבר בתור של Music. התוצאה: `playpause` פעמיים,
+  שזה כמו כלום, ו־`next` שמדלג שני שירים.
+  תיקון: לשלוח fallback רק כשהאירוע לא נמסר או לא נתמך.
+
+## בינוני
+
+- [ ] **M1 ★5. ה־spinner נסגר לפי שעון של 25 שניות, לא לפי סיום ה־`cue`.**
+  `PlayerModel.swift:342-348`.
+  אחרי שהשעון סוגר את ה־spinner, `apply()` מציג את השירים שהלולאה מדלגת עליהם, וכפתורי ה־transport שולחים
+  אירועים באמצע הלולאה.
+  תיקון: `cueInProgress` מפורש. השעון לא סוגר את ה־spinner בזמן `cue`, ולחיצות Next/Previous נכנסות לתור עד הסוף.
+
+- [ ] **M2 ★3. דליפת `NSAppleScript`: ה־cache לפי טקסט המקור, בלי גבול.**
+  `MusicBridge.swift:53-61`, `:361-376`.
+  `seek`, `setVolume`, `play(playlist)` ו־`cue` מקמפלים סקריפט חדש בכל ערך ושומרים אותו לתמיד. גם כשל בקומפילציה
+  נשמר ב־cache ולא נרשם ביומן.
+  תיקון: רק סקריפטים קבועים נשמרים ב־cache. כשל בקומפילציה נרשם ביומן ולא נשמר.
+
+- [ ] **M3. `next()`/`previous()` לא מאפסים את `resumePending`.**
+  `PlayerModel.swift:607-621`, `:600`, `:194`.
+  Next ואחריו Play חוזר לשיר השמור. כל עוד הדגל דלוק, `saveResumePoint` לא שומר כלום.
+
+- [ ] **M4. `Fuzzy.match` מחזיר false negatives** (אין backtracking).
+  `PlayerModel.swift:661-676`. דוגמה: `match("cak", "Classic Rock Anthems")` מחזיר `nil`.
+
+- [ ] **M5. אין בדיקות בכלל.**
+  `Package.swift`.
+  ב־Command Line Tools אין XCTest, ו־Swift Testing מבוסס macros. החלופה: executable target בשם `core-checks` מעל
+  library קטנה (`MiniDeckCore`), שרץ ב־`swift run core-checks`.
+
+- [ ] **M6. אין טיפול בהרשאת Automation (‎-1743).**
+  `MusicBridge.swift:64-71`, `PlayerModel.swift:460-462`.
+  החסימה מוצגת כ־"Can't read Music's status" הגנרי. מכיוון שהחתימה היא ad-hoc, ההרשאה עלולה ללכת לאיבוד בכל עדכון.
+
+- [ ] **M7. Tooltip שנתקע על המסך.**
+  `Tooltip.swift:44-63`, `:82-89`, `PlayerView.swift:433`.
+  הטקסט של `VolumeButton` משתנה עם הווליום, ולכן `hide(text)` לא תואם ל־`self.text`. בנוסף, ה־local monitor לא
+  רואה לחיצות באפליקציות אחרות.
+
+- [ ] **M8. `DragArea` ו־`Marquee` משתמשים ב־`toolTip` של AppKit** (סותר את הכלל ב־CLAUDE.md).
+  `Marquee.swift:22`, `:203`.
+
+- [ ] **M9. בורר הפלייליסטים: הבחירה קופצת לשורה שמתחת לעכבר כשהרשימה נגללת מהמקלדת.**
+  `PlayerView.swift:515`.
+
+- [ ] **M10. `SearchField` מפעיל את MiniDeck ולא מחזיר את הפוקוס בסגירה.**
+  `PlayerView.swift:662-666`.
+
+- [ ] **M11. `cue` חוסם את התור הסדרתי עד 90 שניות, וה־transport עוקף אותו.**
+  `MusicBridge.swift:284`, `:334`.
+
+## נמוך
+
+- [ ] **L1. `ArtCache.pruneIfNeeded`: המונה מתאפס בכל הפעלה,** ולכן התקרה של 50 MB אולי לא נאכפת אף פעם.
+  `Cache.swift:89-94`. באותו קובץ: `resourceValues` בתוך ה־comparator של `sort` (`Cache.swift:105`).
+- [ ] **L2. ספרייה בלי פלייליסטים: `playlistsFresh` לא הופך ל־true,** וכל `poll()` מריץ סקריפט של 15 שניות.
+  `PlayerModel.swift:453`, `:562`.
+- [ ] **L3. `fetchOnlineArtwork`: אין בדיקה של HTTP status, ותוצאה שלילית לא נשמרת.**
+  `PlayerModel.swift:491-508`.
+- [ ] **L4. `cue` עם `trackID` ריק מחזיר `"queue"` שגוי.**
+  `MusicBridge.swift:246`, `:257`.
+- [ ] **L5. `currentTrackIndex` מסמן את המופע הראשון של שיר שמופיע פעמיים.**
+  `PlayerModel.swift:43-45`.
+- [ ] **L6. churn של `objectWillChange`: השמות `@Published` בלי שינוי בערך.**
+  `PlayerModel.swift:445`, `:465`, `main.swift:73`, `PlayerView.swift:515`.
+- [ ] **L7. `onResponsiveChange` נכתב ב־main ונקרא ב־`queue`, בלי סנכרון.**
+  `MusicBridge.swift:46`, `:68`, `PlayerModel.swift:333`.
+- [ ] **L8. שום דבר לא אוכף ש־`cache` ו־`unresponsive` נגישים רק מ־`queue`** (`dispatchPrecondition`).
+  `MusicBridge.swift:53`.
+- [ ] **L9. `Cache.dir()` קורא ל־`createDirectory` בכל קריאה.**
+  `Cache.swift:14-18`.
+- [ ] **L10. `ArtCache.store` שומר קודם ב־`NSCache` את התמונה המקורית, בגודל מלא.**
+  `Cache.swift:63`.
+- [ ] **L11. ללוג אין רוטציה.**
+  `Log.swift:12-21`.
+- [ ] **L12. `ScrollCatcher` לא מתעלם מ־`momentumPhase`.** הווליום ממשיך לזוז אחרי שהאצבע עוזבת.
+  `PlayerView.swift:632-637`.
+- [ ] **L13. `tracks` משתמש ב־`current playlist` ולא בפלייליסט המבוקש.**
+  `MusicBridge.swift:197`.
+- [ ] **L14. הפרסור תלוי בתווי בקרה (‎0x1D-0x1F) בתוך שמות.**
+  `MusicBridge.swift:137`, `:209-216`.
+- [ ] **L15. `ignoring application responses`: שגיאות של פקודות לא נרשמות.**
+  `MusicBridge.swift:318-326`.
+
+## מבנה וביצועים (refactor)
+
+- [ ] **R1. `PlayerView` צופה ב־`PlayerModel` כולו,** ו־`position` משתנה בכל poll.
+- [ ] **R2. `PlayerModel` גדול מדי.** לפצל ממנו `ArtworkLoader` ו־`ResumeController`.
+- [ ] **R3. `async` כפול** ב־`onLayoutChange` (`main.swift:65`) וב־`switchMode` (`main.swift:125`).
+- [ ] **R4. `MarqueeView.configure()` בונה ומודד את הטקסט לפני בדיקת ה־key.**
+  `Marquee.swift:126-136`.
+- [ ] **R5. `tick()` קורא ל־`runningApplications` כל שנייה.** אפשר להחליף ב־notifications של NSWorkspace.
+  `PlayerModel.swift:171`.
+- [ ] **R6. I/O סינכרוני על ה־main** (`ArtCache.image`, `TrackCache.load`, `PlaylistCache.load`).
+- [ ] **R7. `fetchOnlineArtwork` עם `async`/`await` ו־`Task` שאפשר לבטל.**
+- [ ] **R8. `NSImage` שאינו Sendable עובר בין `Cache.io` ל־main.**
+- [ ] **R9. `nonisolated(unsafe)`: לקראת Swift 6 language mode.**
+- [ ] **R10. להעביר את לולאת הדילוג של `cue` ל־Swift,** כדי שאפשר יהיה לבטל אותה.
+- [ ] **R11. `MusicBridge` כ־`actor` עם serial executor.**
