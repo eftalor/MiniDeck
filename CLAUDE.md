@@ -38,6 +38,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - checks for a clean tree on `main`;
   - writes `VERSION` and commits it;
   - makes an annotated tag (its message becomes the release notes), pushes, then follows the CI run.
+    Git strips lines starting with `#` from the tag message, so CHANGELOG headings (`### Interface`) vanish:
+    pass them as `**bold**` lines (done for 0.35).
 - `.github/workflows/build.yml`:
   - runner `macos-26`, newest `/Applications/Xcode_26.*`, fails if the SDK is below 26 (Liquid Glass needs it);
   - builds with one retry, then checks both architectures, `NSGlassEffectView`, the version and the signature;
