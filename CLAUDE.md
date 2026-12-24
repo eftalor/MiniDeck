@@ -71,7 +71,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     query. A timeout isn't resent (the event is already in Music's queue); the AppleScript fallback is only for
     events Music didn't get or doesn't handle;
   - `status` returns 11 `|`-separated fields (the last is Music's `sound volume`);
-  - `cue(trackID:playlistID:position:thenPlay:)`: see the queue section below.
+  - `cue(trackID:playlistID:position:)`: see the queue section below. Its script is `CueScript` in `MiniDeckCore`;
+    core-checks runs it with stand-ins for Music's commands.
 - `PlayerModel.swift`:
   - state; polling (1 s tick timer, polls every 5 s while playing and visible, 15 s otherwise); Music's
     `com.apple.Music.playerInfo` distributed notification for instant updates;
@@ -126,7 +127,9 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     the volume back with raw Apple Events; anything missed is restored (only if Music is still at 1 or lower) when
     Music next answers. Before 0.35 a quit mid-cue left Music at volume 1.
   - While a cue runs (`cueInProgress`), the spinner stays up until it ends, and Next/Previous wait in `afterLoading`
-    (Play in `playAfterLoading`), so they can't land inside the skip loop.
+    (Play/Pause in `playIntent`), so they can't land inside the skip loop. The cue always ends paused; the model
+    plays when loading ends if `playIntent` still says so.
+  - `with timeout` applies per command and `try` swallows a timeout, so in `CueScript` every `try` rethrows -1712.
 - **AppleScript reserved words** in Music's dictionary: `st`, `before`. Prefix script variables with `md`. When
   changing a script, check it with `osacompile`, and make sure error paths restore Music's volume.
 - **Startup:** Music sends Paused/Stopped notifications while launching. `apply()` ignores notifications while

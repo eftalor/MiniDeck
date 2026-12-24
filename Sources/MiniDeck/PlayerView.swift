@@ -438,15 +438,15 @@ struct VolumeButton: View {
                 .frame(width: 24, height: 24, alignment: .center)
         }
         .buttonStyle(.plain)
-        .overlay(ScrollCatcher { dy in model.setVolume(model.volume + dy) })
+        .overlay(ScrollCatcher { dy in model.changeVolume(by: dy) })
         .tip("Music volume \(Int(vol.level))% (only Music, not the Mac). Scroll to adjust, Option-click to mute",
              id: "volume")
         .accessibilityLabel("Music volume")
         .accessibilityValue("\(Int(vol.level)) percent")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: model.setVolume(model.volume + 10)
-            case .decrement: model.setVolume(model.volume - 10)
+            case .increment: model.changeVolume(by: 10)
+            case .decrement: model.changeVolume(by: -10)
             @unknown default: break
             }
         }

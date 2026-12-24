@@ -27,6 +27,35 @@ public struct TrackInfo: Equatable, Sendable {
     public init() {}
 }
 
+/// Whether to play once loading ends (starting Music, resuming, or a song from the list).
+public struct PlayIntent: Sendable {
+    public private(set) var wantsPlayback = false
+    public init() {}
+    /// A loading step starts. A step that continues a loading keeps what was pressed meanwhile.
+    public mutating func begin(thenPlay: Bool, alreadyLoading: Bool) {
+        if !alreadyLoading { wantsPlayback = thenPlay }
+    }
+    /// Play/Pause was pressed while loading.
+    public mutating func toggle() { wantsPlayback.toggle() }
+    /// The song couldn't be loaded: don't play whatever Music has instead.
+    public mutating func cancel() { wantsPlayback = false }
+    /// Loading ended. True when it's time to play; the intent is used up.
+    public mutating func finish() -> Bool {
+        defer { wantsPlayback = false }
+        return wantsPlayback
+    }
+}
+
+/// What to do about Music's volume before a play: at 0, Music may stop and show a warning.
+public enum VolumeBeforePlay: Sendable {
+    case fine, raise
+    /// Not read from Music yet, so `level` is only a default: Music itself has to check.
+    case unknown
+    public init(level: Double, known: Bool) {
+        self = level < 1 ? .raise : known ? .fine : .unknown
+    }
+}
+
 /// A song in the current playlist's list.
 public struct QueueTrack: Identifiable, Codable, Equatable, Sendable {
     public let id: Int          // position in the playlist (0-based); unique even if a song repeats

@@ -21,19 +21,26 @@ import MiniDeckCore
     /// Non-nil while starting Music or restoring the last song; the view shows a spinner.
     @Published var loadingText: String? {
         didSet {
-            // Play was pressed while loading: play now that it's ready.
+            // Ready: play if that's what was asked for (and not paused meanwhile).
             guard loadingText == nil, oldValue != nil else { return }
-            if playAfterLoading {
-                playAfterLoading = false
+            if playIntent.finish() {
                 ensureAudible()
                 bridge.play()
+                // The poll that follows may still find Music paused.
+                info.state = .playing; positionStamp = Date()
+                holdStateUntil = Date().addingTimeInterval(1.5)
             }
             let waiting = afterLoading
             afterLoading = []
             waiting.forEach { $0() }
         }
     }
-    private var playAfterLoading = false
+    private var playIntent = PlayIntent()
+    /// Show the spinner. `thenPlay`: play once loading ends, unless Pause is pressed first.
+    private func startLoading(_ text: String, thenPlay: Bool) {
+        playIntent.begin(thenPlay: thenPlay, alreadyLoading: loadingText != nil)
+        loadingText = text
+    }
     /// Next/previous pressed while loading, run once it's done. During a resume they'd land in
     /// the middle of its skip loop.
     private var afterLoading: [() -> Void] = []
@@ -93,10 +100,28 @@ import MiniDeckCore
         get { vol.level }
         set { vol.level = newValue }
     }
+    /// Music's volume has been read at least once; until then `volume` is only a default.
     private var volumeKnown = false
     private var volumeHoldUntil = Date.distantPast
     private var volumeSendScheduled = false
     private var volumeBeforeMute: Double = 50
+
+    /// Ask Music for its status. Every answer carries the volume, also while loading.
+    private func readStatus(_ done: @escaping @MainActor (TrackInfo?) -> Void) {
+        bridge.status { [weak self] st in
+            if let self, let st, st.volume >= 0 {
+                self.volumeKnown = true
+                if Date() >= self.volumeHoldUntil, Double(st.volume) != self.volume { self.volume = Double(st.volume) }
+            }
+            done(st)
+        }
+    }
+
+    /// Scroll and VoiceOver steps. Relative to the real volume, so not before it's been read.
+    func changeVolume(by d: Double) {
+        guard volumeKnown else { return }
+        setVolume(volume + d)
+    }
 
     /// Change Music's volume; slider drags and scrolls are sent at most ~12 times a second.
     func setVolume(_ v: Double) {
@@ -112,11 +137,15 @@ import MiniDeckCore
     }
     /// Music may stop and show a warning when asked to play at volume 0, and while that
     /// warning is up it answers nothing. So before playing, bring a muted Music back up.
-    /// Returns true when it changed the volume. The change is queued ahead of the play.
+    /// Returns true when it queued a volume change (or check). It's queued ahead of the play.
     @discardableResult
     func ensureAudible() -> Bool {
-        guard volume < 1 else { return false }
         let v = volumeBeforeMute >= 1 ? volumeBeforeMute : 50
+        switch VolumeBeforePlay(level: volume, known: volumeKnown) {
+        case .fine: return false
+        case .unknown: bridge.raiseVolumeIfMuted(to: Int(v)); return true
+        case .raise: break
+        }
         Log.write("volume was 0; setting it to \(Int(v)) before playing")
         volume = v
         volumeHoldUntil = Date().addingTimeInterval(2)
@@ -212,11 +241,12 @@ import MiniDeckCore
     private(set) var cueInProgress = false
 
     /// Start a cue; `cueInProgress` stays on until it's done.
-    private func cue(trackID: String, playlistID: String, position: Double, thenPlay: Bool,
+    private func cue(trackID: String, playlistID: String, position: Double,
                      done: @escaping @MainActor (String) -> Void) {
         cueInProgress = true
-        bridge.cue(trackID: trackID, playlistID: playlistID, position: position, thenPlay: thenPlay) { [weak self] r in
+        bridge.cue(trackID: trackID, playlistID: playlistID, position: position) { [weak self] r in
             self?.cueInProgress = false
+            if r == "failed" { self?.playIntent.cancel(); self?.info.state = .paused }
             done(r)
         }
     }
@@ -247,10 +277,10 @@ import MiniDeckCore
             resumePending = false; loadingText = nil; completion?(); return
         }
         resumePending = false
-        loadingText = "Picking up where you left off…"
+        startLoading("Picking up where you left off…", thenPlay: thenPlay)
         Log.write("resuming \(r["name"] ?? "") at \(Int(r["position"] as? Double ?? 0)) s")
         cue(trackID: track, playlistID: r["playlist"] as? String ?? "",
-            position: r["position"] as? Double ?? 0, thenPlay: thenPlay) { [weak self] result in
+            position: r["position"] as? Double ?? 0) { [weak self] result in
             Log.write("resume: \(result)")
             self?.loadingText = nil
             self?.poll()
@@ -262,7 +292,7 @@ import MiniDeckCore
     /// interrupts. (Music often reopens with its own last song paused; that counts as idle.)
     private func resumeIfIdle() {
         guard resumePending, bridge.isMusicRunning else { loadingText = nil; return }
-        bridge.status { [weak self] st in
+        readStatus { [weak self] st in
             guard let self else { return }
             if let st, st.isPlaying {
                 Log.write("Music is already playing; not resuming")
@@ -319,15 +349,16 @@ import MiniDeckCore
 
     /// Run `action` once Music is running, starting Music hidden first if needed.
     /// (A plain AppleScript command would start Music with its window in front.)
-    func withMusic(_ action: @escaping () -> Void) {
+    /// `thenPlay`: the action is a Play press, which Pause can still take back while Music starts.
+    func withMusic(thenPlay: Bool = false, _ action: @escaping () -> Void) {
         if bridge.isMusicRunning, !launching { action(); return }
-        launchMusicHidden(then: action)
+        launchMusicHidden(thenPlay: thenPlay, then: action)
     }
 
     /// Actions waiting for Music to answer; all run, in order, once it does.
     private var afterLaunch: [() -> Void] = []
 
-    func launchMusicHidden(then action: (() -> Void)? = nil) {
+    func launchMusicHidden(thenPlay: Bool = false, then action: (() -> Void)? = nil) {
         if let action { afterLaunch.append(action) }
         guard !launching else { return }   // already starting: the action runs when it's up
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: MusicBridge.bundleID) else {
@@ -340,7 +371,7 @@ import MiniDeckCore
         c.activates = false
         c.hides = true
         c.addsToRecentItems = false
-        if loadingText == nil { loadingText = "Starting Music…" }
+        if loadingText == nil { startLoading("Starting Music…", thenPlay: thenPlay) }
         NSWorkspace.shared.openApplication(at: url, configuration: c) { [weak self] _, error in
             let model = self   // a constant, so the main-thread closure can capture it
             DispatchQueue.main.async {
@@ -349,11 +380,12 @@ import MiniDeckCore
                     guard let self = model else { return }
                     self.launching = false
                     self.bridge.restoreVolumeIfNeeded()
-                    if self.loadingText == "Starting Music…" { self.loadingText = nil }
-                    self.poll()
+                    // Before the spinner goes: a resume among these takes over the loading (and its intent).
                     let waiting = self.afterLaunch
                     self.afterLaunch = []
                     waiting.forEach { $0() }
+                    if self.loadingText == "Starting Music…" { self.loadingText = nil }
+                    self.poll()
                 }
             }
         }
@@ -361,7 +393,7 @@ import MiniDeckCore
 
     /// Ask Music for its status until it replies (it can't answer while still starting).
     private func waitUntilMusicAnswers(tries: Int, then done: @escaping () -> Void) {
-        bridge.status { [weak self] st in
+        readStatus { [weak self] st in
             if st != nil || tries <= 0 {
                 Log.write(st != nil ? "Music is ready" : "Music didn't answer in time")
                 done(); return
@@ -389,8 +421,8 @@ import MiniDeckCore
         }
         // Never leave the spinner up if Music doesn't respond. A cue is left alone: a cold start
         // can take ~14 s before it even begins, and it clears the spinner itself when it ends
-        // (its script gives up after 90 s). Clearing it early would show the songs it skips
-        // through and let the buttons act in the middle of it.
+        // (its script gives up 10 s after Music stops answering). Clearing it early would show the
+        // songs it skips through and let the buttons act in the middle of it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
             guard let self, self.loadingText != nil else { return }
             if self.cueInProgress { Log.write("still resuming after 25 s"); return }
@@ -473,9 +505,6 @@ import MiniDeckCore
         if Date() < holdStateUntil, merged.trackID == info.trackID {
             merged.state = info.state; merged.position = info.position
         }
-        if merged.playlist.isEmpty, merged.state != .stopped {
-            merged.playlist = info.playlist; merged.playlistID = info.playlistID
-        }
         if info != merged { info = merged; positionStamp = Date() }
         if showQueue, merged.playlistID != tracksFor { loadTracks() }
         let key = artKey(merged)
@@ -515,7 +544,7 @@ import MiniDeckCore
         if !playlistsFresh, Date() >= playlistsRetryAt { refreshPlaylists() }
         guard !polling else { return }
         polling = true
-        bridge.status { [weak self] new in
+        readStatus { [weak self] new in
             guard let self else { return }
             self.polling = false
             guard let new else {
@@ -533,9 +562,6 @@ import MiniDeckCore
             // While starting or resuming, Music's half-ready state would flash "Not playing".
             guard self.loadingText == nil else { return }
             self.update(with: new)
-            if new.volume >= 0, Date() >= self.volumeHoldUntil, Double(new.volume) != self.volume {
-                self.volume = Double(new.volume)
-            }
             self.nextPollAt = Date().addingTimeInterval(self.pollInterval)
             if new.isPlaying, Date().timeIntervalSince(self.lastResumeSave) > 10 { self.saveResumePoint() }
         }
@@ -617,12 +643,12 @@ import MiniDeckCore
     func playTrack(_ t: QueueTrack) {
         guard !tracksFor.isEmpty, loadingText == nil else { return }
         resumePending = false
-        playAfterLoading = false
         info.name = t.name; info.artist = t.artist; info.trackID = t.trackID
         info.position = 0; positionStamp = Date()
-        loadingText = "Loading song…"
+        info.state = .playing   // so the button offers Pause while it loads
+        startLoading("Loading song…", thenPlay: true)
         ensureAudible()
-        cue(trackID: t.trackID, playlistID: tracksFor, position: 0, thenPlay: true) { [weak self] result in
+        cue(trackID: t.trackID, playlistID: tracksFor, position: 0) { [weak self] result in
             Log.write("play from list: \(result)")
             self?.loadingText = nil
             self?.poll()
@@ -669,19 +695,23 @@ import MiniDeckCore
     func playPause() {
         if loadingText != nil {
             // Loading (starting Music, resuming, or a song from the list): remember the press.
-            playAfterLoading.toggle()
-            info.state = playAfterLoading ? .playing : .paused
+            playIntent.toggle()
+            info.state = playIntent.wantsPlayback ? .playing : .paused
             return
         }
         let starting = !info.isPlaying
+        let launchFirst = launching || !bridge.isMusicRunning
         info.position = livePosition(at: Date()); positionStamp = Date()
         info.state = info.isPlaying ? .paused : .playing   // instant feedback
         holdStateUntil = Date().addingTimeInterval(1.5)
-        withMusic { [weak self] in
+        withMusic(thenPlay: starting) { [weak self] in
             guard let self else { return }
             if self.resumePending { self.ensureAudible(); self.resume(thenPlay: true) }
+            // Music was just started for this press: it plays when the spinner goes, unless paused meanwhile.
+            else if self.loadingText != nil { return }
             // The volume change goes through the AppleScript queue, so play through it too (in order).
-            else if starting, self.ensureAudible() { self.bridge.play() }
+            // After a slow launch the play may have been sent already: a toggle would undo it.
+            else if starting, self.ensureAudible() || launchFirst { self.bridge.play() }
             else { self.bridge.playPause() }
         }
         pollSoon(in: 1.6)   // after the 1.5 s hold, confirm the real state

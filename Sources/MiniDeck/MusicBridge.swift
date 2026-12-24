@@ -214,19 +214,6 @@ final class MusicBridge: @unchecked Sendable {
         }, then: done)
     }
 
-    /// Helper for scripts that wait on Music: the current song's ID, or "" while loading.
-    private static let currentIDHandler = """
-    on mdCurrentID()
-        tell application "Music"
-            try
-                return persistent ID of current track
-            on error
-                return ""
-            end try
-        end tell
-    end mdCurrentID
-    """
-
     // MARK: - Music's volume around a cue
 
     /// UserDefaults: Music's volume from before a `cue` turned it down to 1. Set before the cue
@@ -300,7 +287,8 @@ final class MusicBridge: @unchecked Sendable {
         }
     }
 
-    /// Load a song at `position` (seconds), paused unless `thenPlay`, muted while loading.
+    /// Load a song at `position` (seconds), paused, muted while loading. (Playing it afterwards is up to
+    /// the caller: Play or Pause may be pressed while this runs.)
     ///
     /// Music only queues the rest of a playlist when the whole playlist is started:
     /// playing one song (even "inside" its playlist) gives a one-song queue, so next
@@ -308,7 +296,7 @@ final class MusicBridge: @unchecked Sendable {
     /// order and skip to the song, waiting for each skip to land (~0.35 s a song).
     /// If that takes too long, fall back to the single song.
     /// Result: "queue" (playlist queued), "single" (fallback) or "failed".
-    func cue(trackID: String, playlistID: String, position: Double, thenPlay: Bool,
+    func cue(trackID: String, playlistID: String, position: Double,
              done: @escaping @MainActor @Sendable (String) -> Void) {
         let t = trackID.filter { $0.isHexDigit }, p = playlistID.filter { $0.isHexDigit }
         // With no song ID, `mdCur is ""` would match while Music is still loading and report "queue".
@@ -318,71 +306,7 @@ final class MusicBridge: @unchecked Sendable {
             return
         }
         let pos = position.isFinite ? max(0, Int(position)) : 0
-        let walk = p.isEmpty ? "" : """
-            try
-                set mdPl to (first playlist whose persistent ID is "\(p)")
-                set shuffle enabled to false
-                play mdPl
-                set mdStart to current date
-                set mdLast to ""
-                repeat
-                    set mdCur to my mdCurrentID()
-                    if mdCur is "\(t)" then
-                        set mdResult to "queue"
-                        exit repeat
-                    end if
-                    set mdElapsed to (current date) - mdStart
-                    if mdElapsed > 25 then exit repeat
-                    if mdCur is "" and mdElapsed > 6 then exit repeat
-                    if mdCur is "" or mdCur is mdLast then
-                        delay 0.05
-                    else
-                        set mdLast to mdCur
-                        next track
-                    end if
-                end repeat
-            end try
-            """
-        let single = p.isEmpty
-            ? "play (first track of library playlist 1 whose persistent ID is \"\(t)\")"
-            : """
-              try
-                  tell (first playlist whose persistent ID is "\(p)") to play (first track whose persistent ID is "\(t)")
-              on error
-                  play (first track of library playlist 1 whose persistent ID is "\(t)")
-              end try
-              """
-        let source = Self.currentIDHandler + """
-
-        if application "Music" is not running then return "failed"
-        with timeout of 90 seconds
-        tell application "Music"
-            set mdVol to sound volume
-            set mdShuffle to shuffle enabled
-            set mdResult to "failed"
-            try
-                -- Nearly silent, but not 0: playing at 0 can make Music stop and show a warning.
-                set sound volume to 1
-                \(walk)
-                if mdResult is not "queue" then
-                    \(single)
-                    delay 0.6
-                    set mdResult to "single"
-                end if
-                pause
-                set player position to \(pos)
-            on error
-                set mdResult to "failed"
-            end try
-            try
-                set shuffle enabled to mdShuffle
-            end try
-            set sound volume to mdVol
-            if mdResult is not "failed" and \(thenPlay) then play
-            return mdResult
-        end tell
-        end timeout
-        """
+        let source = CueScript.source(track: t, playlist: p, position: pos)
         queue.async {
             let finish = { (result: String) in DispatchQueue.main.async { done(result) } }
             // A volume left over from a cue that was cut short goes back first, then the volume
@@ -470,6 +394,18 @@ final class MusicBridge: @unchecked Sendable {
     func next() { send("Next", fallback: "next track") }
     /// Music's own volume (not the Mac's). 0...100.
     func setVolume(_ v: Int) { command("set sound volume to \(max(0, min(100, v)))", cacheable: false) }
+    /// For a play before Music's volume was ever read: Music's own volume decides. It waits for
+    /// Music's answer, so a play queued after it finds the volume already up.
+    func raiseVolumeIfMuted(to v: Int) {
+        run("""
+        if application "Music" is not running then return
+        with timeout of 5 seconds
+        tell application "Music"
+            if sound volume < 1 then set sound volume to \(max(1, min(100, v)))
+        end tell
+        end timeout
+        """, cacheable: false)
+    }
     func setShuffle(_ on: Bool) { command("set shuffle enabled to \(on)") }
     func previous() { send("Prev", fallback: "previous track") }
     func seek(to seconds: Double) {

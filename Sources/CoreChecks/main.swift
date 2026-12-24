@@ -97,10 +97,118 @@ func placement(_ c: inout Checks) {
     c.equal(Placement.anchored(at(-150, 690), size, in: screen), NSPoint(x: 0, y: 790), "kept on the screen")
 }
 
+/// A stuck Music must end the cue at the first command that times out (-1712): each command waits
+/// 10 s at most, and no `try` may swallow the timeout and go on to the next command.
+func cueScript(_ c: inout Checks) {
+    for playlist in ["DEF456", ""] {
+        let what = playlist.isEmpty ? "cue without a playlist" : "cue in a playlist"
+        let source = CueScript.source(track: "ABC123", playlist: playlist, position: 42)
+        let lines = source.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+
+        let timeouts = lines.filter { $0.hasPrefix("with timeout of ") }.compactMap { Int($0.split(separator: " ")[3]) }
+        c.expect(!timeouts.isEmpty && timeouts.allSatisfy { $0 <= 10 }, "\(what): timeouts are short, got \(timeouts)")
+
+        let tries = lines.filter { $0 == "try" }.count
+        let rethrown = lines.indices.dropLast().filter {
+            lines[$0] == "on error number mdErr" && lines[$0 + 1] == "if mdErr is -1712 then error number mdErr"
+        }.count
+        c.equal(rethrown, tries, "\(what): every try passes a timeout on")
+        c.expect(lines.contains("set player position to 42"), "\(what): seeks to the position")
+
+        // A stuck Music at any command ends the script with -1712.
+        let steps = playlist.isEmpty ? ["library", "pause"] : ["play", "id", "pause"]
+        for step in steps { c.equal(runCue(source, failing: [step: -1712]), "-1712", "\(what): stuck at \(step)") }
+        c.equal(runCue(source, failing: [:]), playlist.isEmpty ? "single" : "queue", "\(what): normal run")
+        // Other errors still fall back, or report "failed".
+        c.equal(runCue(source, failing: ["library": -1728, "play": -1728, "single": -1728]), "failed", "\(what): song not found")
+        c.equal(runCue(source, failing: ["library": -1728, "play": -1728, "single": -1728, "pause": -1712]), "-1712",
+                "\(what): song not found still pauses Music")
+        if !playlist.isEmpty {
+            c.equal(runCue(source, failing: ["play": -1728]), "single", "\(what): falls back to the single song")
+            c.equal(runCue(source, failing: ["play": -1728, "single": -1712]), "-1712", "\(what): stuck in the fallback")
+        }
+    }
+}
+
+/// Runs a cue script with stand-ins for Music's commands (nothing is sent to Music, and its dictionary
+/// isn't needed). `failing`: commands that fail, with their error numbers. Returns the script's result
+/// or its error number.
+func runCue(_ source: String, failing: [String: Int]) -> String {
+    var s = source
+    for (from, to) in [
+        ("application \"Music\" is not running", "false"),
+        ("tell application \"Music\"", "tell me"),
+        ("sound volume", "mdFakeVolume"), ("shuffle enabled", "mdFakeShuffle"), ("player position", "mdFakePosition"),
+        ("persistent ID of current track", "my mdCommand(\"id\")"),
+        ("tell (first playlist whose persistent ID is \"DEF456\") to play (first track whose persistent ID is \"ABC123\")",
+         "my mdCommand(\"single\")"),
+        ("play (first track of library playlist 1 whose persistent ID is \"ABC123\")", "my mdCommand(\"library\")"),
+        ("(first playlist whose persistent ID is \"DEF456\")", "\"list\""),
+        ("play mdPl", "my mdCommand(\"play\")"), ("next track", "my mdCommand(\"next\")"),
+        (" pause\n", " my mdCommand(\"pause\")\n"),
+        // Standard Additions aren't there in a sandbox.
+        ("current date", "0"), ("delay 0.05", ""), ("delay 0.6", ""),
+    ] { s = s.replacingOccurrences(of: from, with: to) }
+    let failures = failing.map { "if mdName is \"\($0.key)\" then error number \($0.value)" }.joined(separator: "\n")
+    s = """
+    property mdFakeVolume : 64
+    property mdFakeShuffle : false
+    property mdFakePosition : 0
+    on mdCommand(mdName)
+    \(failures)
+    return "ABC123"
+    end mdCommand
+
+    """ + s
+    var err: NSDictionary?
+    let result = NSAppleScript(source: s)?.executeAndReturnError(&err)
+    if let err { return "\(err[NSAppleScript.errorNumber] ?? err)" }
+    return result?.stringValue ?? "no result"
+}
+
+func playIntent(_ c: inout Checks) {
+    var i = PlayIntent()
+    i.begin(thenPlay: true, alreadyLoading: false)
+    c.equal(i.finish(), true, "a song meant to play plays")
+    c.equal(i.finish(), false, "only once")
+
+    i.begin(thenPlay: true, alreadyLoading: false)
+    i.toggle()
+    c.equal(i.finish(), false, "Pause while loading a song meant to play")
+
+    i.begin(thenPlay: true, alreadyLoading: false)
+    i.toggle(); i.toggle()
+    c.equal(i.finish(), true, "Pause, then Play again")
+
+    i.begin(thenPlay: false, alreadyLoading: false)
+    i.toggle()
+    c.equal(i.finish(), true, "Play during the resume at launch")
+
+    // Play starts Music, Pause is pressed, then the resume step begins.
+    i.begin(thenPlay: true, alreadyLoading: false)
+    i.toggle()
+    i.begin(thenPlay: true, alreadyLoading: true)
+    c.equal(i.finish(), false, "the next loading step keeps the Pause")
+
+    i.begin(thenPlay: true, alreadyLoading: false)
+    i.cancel()
+    c.equal(i.finish(), false, "a song that couldn't be loaded doesn't play")
+}
+
+func volumeBeforePlay(_ c: inout Checks) {
+    c.equal(VolumeBeforePlay(level: 50, known: false), .unknown, "the default 50 isn't trusted")
+    c.equal(VolumeBeforePlay(level: 50, known: true), .fine, "a volume read from Music is")
+    c.equal(VolumeBeforePlay(level: 0, known: true), .raise, "0 is raised")
+    c.equal(VolumeBeforePlay(level: 0, known: false), .raise, "muted here before the first read")
+}
+
 var checks = Checks()
+playIntent(&checks)
+volumeBeforePlay(&checks)
 fuzzy(&checks)
 status(&checks)
 tracks(&checks)
 placement(&checks)
+cueScript(&checks)
 print(checks.failed == 0 ? "All \(checks.total) checks passed" : "\(checks.failed) of \(checks.total) checks failed")
 exit(checks.failed == 0 ? 0 : 1)
