@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.36 (2026-12-24)
+
+### Music and playback
+- Pressing Pause while a song loads, or while Music starts after you pressed Play, now keeps it paused. Before, it
+  played anyway.
+- When Music stops answering while a song loads (for example while showing a message), MiniDeck gives up after about
+  15 seconds instead of minutes, and shows the "Music is showing a message" button.
+- Music's volume is read while loading too, so Play right after launch no longer runs into Music's volume-0 warning,
+  and scrolling the volume starts from the real value.
+- Songs from outside a playlist (a station, Up Next) no longer show the previous playlist's name or save it for the
+  next resume.
+- If a song can't be loaded, MiniDeck stays paused instead of playing whatever Music had.
+
+### Under the hood
+- `core-checks` grew to 73 checks and runs the song-loading script with stand-ins for Music's commands.
+
 ## 0.35 (2026-12-20)
 
 Fixes from a code review (the full list, with what was skipped and why, is in `BUGS.md`).
