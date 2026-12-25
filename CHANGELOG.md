@@ -1,20 +1,45 @@
 # Changelog
 
-## 0.36 (2026-12-24)
+## 0.36 (2026-12-25)
 
 ### Music and playback
 - Pressing Pause while a song loads, or while Music starts after you pressed Play, now keeps it paused. Before, it
   played anyway.
-- When Music stops answering while a song loads (for example while showing a message), MiniDeck gives up after about
-  15 seconds instead of minutes, and shows the "Music is showing a message" button.
+- When Music stops answering while a song loads (for example while showing a message), the "Music is showing a
+  message" button appears after about 10 seconds instead of minutes. Once Music answers again, MiniDeck loads the song
+  again. Before, Music could then start another song by itself, and your place was lost.
+- Resuming the first song of a playlist could start playing by itself. It now stays paused.
+- If you quit Music while a song loads, it stays closed. Before, MiniDeck started it again.
+- Double-clicking a song in the list while Music is muted no longer plays the songs it skips aloud.
 - Music's volume is read while loading too, so Play right after launch no longer runs into Music's volume-0 warning,
   and scrolling the volume starts from the real value.
 - Songs from outside a playlist (a station, Up Next) no longer show the previous playlist's name or save it for the
   next resume.
 - If a song can't be loaded, MiniDeck stays paused instead of playing whatever Music had.
+- Choosing a playlist while Music starts, then pressing Pause, keeps it paused. Play and Pause also work when Music
+  takes more than 25 seconds to start.
+- If Music doesn't say at launch whether it's playing, MiniDeck leaves it alone. The saved song stays on screen, and
+  Play resumes it.
+- Pause no longer starts the saved song when Music is already playing something else.
+- After you press Play, or choose a playlist while Music starts, the button no longer shows Play while Music is
+  playing. Old status answers, and the "paused" Music often reports just before a song starts, are ignored.
+- The "Music is showing a message" button stays until Music really answers again.
+- Music's volume is put back more reliably after a resume that was cut short, and when the saved song is no longer in
+  your library (Music stayed silent).
+
+### Interface
+- Slow trackpad scrolling over the volume icon now changes the volume.
+- The playlist picker keeps your selection when the list refreshes. If that playlist is gone, Return does nothing
+  instead of playing another one.
+- Showing the song list near the bottom of the screen moves the window up, so the whole list is visible.
+- The progress bar no longer moves or jumps while a song loads.
+- A quick click on a button no longer leaves its tooltip popping up afterwards.
+- Album art that failed to download is tried again.
 
 ### Under the hood
-- `core-checks` grew to 73 checks and runs the song-loading script with stand-ins for Music's commands.
+- A full disk can no longer crash the log, and its last lines are written before MiniDeck quits.
+- A song list from Music that doesn't add up is ignored, and the saved one is kept.
+- `core-checks` grew to 156 checks and runs the song-loading script with stand-ins for Music's commands.
 
 ## 0.35 (2026-12-20)
 

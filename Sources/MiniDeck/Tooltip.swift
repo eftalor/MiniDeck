@@ -47,6 +47,7 @@ import SwiftUI
     func schedule(_ text: String, owner: String) {
         pending?.cancel()
         self.owner = owner
+        installMonitors()   // now, not when it shows: a click during the wait cancels it too
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled, let self, self.owner == owner else { return }
@@ -82,10 +83,12 @@ import SwiftUI
         }
         panel.setFrame(NSRect(x: origin.x, y: origin.y, width: w, height: h), display: true)
         panel.orderFrontRegardless()
+    }
 
-        // A click, scroll or key press hides it, as with the system's. The local monitor sees
-        // MiniDeck's own events; the global one sees clicks and scrolls in other apps (MiniDeck is
-        // usually not the active app). Key presses in other apps would need Accessibility access.
+    /// A click, scroll or key press hides it, as with the system's. The local monitor sees
+    /// MiniDeck's own events; the global one sees clicks and scrolls in other apps (MiniDeck is
+    /// usually not the active app). Key presses in other apps would need Accessibility access.
+    private func installMonitors() {
         if monitor == nil {
             monitor = NSEvent.addLocalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]

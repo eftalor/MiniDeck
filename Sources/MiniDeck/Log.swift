@@ -1,4 +1,5 @@
 import Foundation
+import MiniDeckCore
 
 /// Appends lines to ~/Library/Logs/MiniDeck.log (open it in Console.app).
 enum Log {
@@ -31,11 +32,15 @@ enum Log {
         queue.async {
             rotateIfNeeded()
             guard let data = "\(stamp.string(from: now)) \(msg)\n".data(using: .utf8) else { return }
-            if let h = try? FileHandle(forWritingTo: url) {
-                h.seekToEndOfFile(); h.write(data); try? h.close()
-            } else {
-                try? data.write(to: url)
-            }
+            LogFile.append(data, to: url)
         }
+    }
+
+    /// Wait until the lines so far are on disk: before the process ends, at quit or in a crash. At most
+    /// 2 s, so a crash on the log's own queue, or a stuck disk, can't hang the exit.
+    static func flush() {
+        let done = DispatchWorkItem {}
+        queue.async(execute: done)
+        _ = done.wait(timeout: .now() + 2)
     }
 }

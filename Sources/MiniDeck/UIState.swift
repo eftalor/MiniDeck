@@ -47,16 +47,20 @@ import MiniDeckCore
         previousApp = nil
     }
     @Published var playlists: [Playlist] {
-        didSet { refilter() }
+        didSet {
+            refilter()
+            selectedID = PickerSelection.refreshed(selectedID, in: filtered.map(\.id))
+        }
     }
     @Published var query = "" {
         didSet {
             guard query != oldValue else { return }
-            selection = 0
             refilter()
+            selectedID = filtered.first?.id
         }
     }
-    @Published var selection = 0
+    /// The highlighted playlist.
+    @Published var selectedID: String?
     /// Playlists matching `query`, best first. Recomputed only when the query or the list changes.
     @Published private(set) var filtered: [Match] = []
     /// Set by the model: runs each time the popover opens.
@@ -68,25 +72,24 @@ import MiniDeckCore
     }
 
     var selected: Playlist? {
-        filtered.indices.contains(selection) ? filtered[selection].playlist : nil
+        filtered.first { $0.id == selectedID }?.playlist
     }
 
     func move(_ d: Int) {
-        guard !filtered.isEmpty else { return }
-        selection = max(0, min(filtered.count - 1, selection + d))
+        selectedID = PickerSelection.moved(selectedID, by: d, in: filtered.map(\.id))
         pointerAtLastHover = NSEvent.mouseLocation
     }
 
     /// Where the pointer was when the selection last followed it (or moved by keyboard).
     private var pointerAtLastHover: NSPoint?
 
-    /// Row `i` came under the pointer. Follow it only if the pointer moved: when the list
+    /// A playlist's row came under the pointer. Follow it only if the pointer moved: when the list
     /// scrolls to keep the keyboard's selection in view, rows also pass under a still pointer.
-    func hovered(_ i: Int) {
+    func hovered(_ id: String) {
         let p = NSEvent.mouseLocation
         guard p != pointerAtLastHover else { return }
         pointerAtLastHover = p
-        if selection != i { selection = i }
+        if selectedID != id { selectedID = id }
     }
 
     private func refilter() {

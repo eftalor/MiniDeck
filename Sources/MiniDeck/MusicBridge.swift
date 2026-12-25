@@ -1,5 +1,6 @@
 import AppKit
 import MiniDeckCore
+import os
 
 // PlayerState, TrackInfo, QueueTrack and the parsers are in MiniDeckCore.
 
@@ -60,13 +61,9 @@ final class MusicBridge: @unchecked Sendable {
         }
         var err: NSDictionary?
         let result = script.executeAndReturnError(&err)
-        let timedOut = (err?[NSAppleScript.errorNumber] as? Int) == -1712
-        if timedOut != unresponsive, err == nil || timedOut {
-            unresponsive = timedOut
-            Log.write(timedOut ? "Music isn't answering (timed out)" : "Music answers again")
-            let callback = onResponsiveChange
-            DispatchQueue.main.async { callback?(!timedOut) }
-        }
+        // Ending without an error doesn't mean Music answered: commands ignore the reply, and a `try` can
+        // swallow a timeout. Only a status answer clears `unresponsive` (see `status`).
+        if (err?[NSAppleScript.errorNumber] as? Int) == -1712 { setUnresponsive(true) }
         if let err {
             Log.write("AppleScript error: \(err)")
             // -1743: macOS doesn't let MiniDeck control Music (Privacy & Security > Automation).
@@ -74,9 +71,21 @@ final class MusicBridge: @unchecked Sendable {
                 let callback = onAutomationDenied
                 DispatchQueue.main.async { callback?() }
             }
+            // -609: Music quit, or was force-quit, while a script waited for it. For a moment it still counts
+            // as running, and the next script would start it again.
+            if (err[NSAppleScript.errorNumber] as? Int) == -609 { Thread.sleep(forTimeInterval: 0.5) }
             return nil
         }
         return result
+    }
+
+    /// Only on `queue`. Every timeout is reported, not just the first: the model drops its flag when Music quits.
+    private func setUnresponsive(_ on: Bool) {
+        guard on || unresponsive else { return }
+        if on != unresponsive { Log.write(on ? "Music isn't answering (timed out)" : "Music answers again") }
+        unresponsive = on
+        let callback = onResponsiveChange
+        DispatchQueue.main.async { callback?(!on) }
     }
 
     /// Runs a script without waiting for its result.
@@ -143,6 +152,7 @@ final class MusicBridge: @unchecked Sendable {
     func status(_ done: @escaping @MainActor @Sendable (TrackInfo?) -> Void) {
         run(Self.statusScript, parse: { d -> TrackInfo? in
             guard let s = d?.stringValue, !s.isEmpty else { return nil }
+            self.setUnresponsive(false)
             MusicBridge.logRawOccasionally(s)
             return MusicParse.status(s)
         }, then: done)
@@ -209,7 +219,8 @@ final class MusicBridge: @unchecked Sendable {
         end tell
         end timeout
         """, parse: { d -> TrackList? in
-            guard let s = d?.stringValue, let r = MusicParse.tracks(s) else { return nil }
+            guard let s = d?.stringValue, !s.isEmpty else { return nil }
+            guard let r = MusicParse.tracks(s) else { Log.write("song list: Music's answer doesn't add up"); return nil }
             return TrackList(playlistID: r.playlistID, tracks: r.tracks)
         }, then: done)
     }
@@ -221,25 +232,14 @@ final class MusicBridge: @unchecked Sendable {
     /// quit or killed, Music stuck on a message) can't leave Music nearly silent for good.
     static let volumeToRestoreKey = "volumeToRestore"
 
-    /// Puts back the volume a cut-short `cue` saved, if Music is still at the cue's 1 (or lower).
+    /// Puts back the volume a `cue` saved, if Music is still at the cue's 1 (or lower).
     /// Only on `queue`. Keeps the saved value if Music isn't running or doesn't answer.
     private func restoreSavedVolume() {
         guard let v = UserDefaults.standard.object(forKey: Self.volumeToRestoreKey) as? Int else { return }
-        let r = execute("""
-        if application "Music" is not running then return "not running"
-        with timeout of 5 seconds
-        tell application "Music"
-            if sound volume < 2 then
-                set sound volume to \(max(0, min(100, v)))
-                return "restored"
-            end if
-        end tell
-        end timeout
-        return "ok"
-        """, cacheable: false)?.stringValue
+        let r = execute(CueScript.restoreVolume(to: v), cacheable: false)?.stringValue
         guard r == "restored" || r == "ok" else { return }
         UserDefaults.standard.removeObject(forKey: Self.volumeToRestoreKey)
-        if r == "restored" { Log.write("put Music's volume back to \(v) (a resume had been cut short)") }
+        if r == "restored" { Log.write("put Music's volume back to \(v)") }
     }
 
     /// Restore the volume a cut-short `cue` left behind, if any (queued behind other scripts).
@@ -269,13 +269,20 @@ final class MusicBridge: @unchecked Sendable {
         }
     }
 
+    /// An Apple Event addressed to Music.
+    private static func event(_ eventClass: FourCharCode, _ eventID: FourCharCode) -> NSAppleEventDescriptor {
+        let event = NSAppleEventDescriptor(eventClass: eventClass, eventID: eventID,
+                                           targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: bundleID),
+                                           returnID: -1, transactionID: 0)
+        // AppleScript always adds an empty "subject"; some commands need it.
+        event.setAttribute(.null(), forKeyword: code("subj"))
+        return event
+    }
+
     /// Sends one Apple Event to Music from the calling thread and waits up to 2 s for the reply.
     private func sendNow(_ eventClass: FourCharCode, _ eventID: FourCharCode,
                          setUp: (NSAppleEventDescriptor) -> Void = { _ in }) {
-        let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
-        let event = NSAppleEventDescriptor(eventClass: eventClass, eventID: eventID,
-                                           targetDescriptor: target, returnID: -1, transactionID: 0)
-        event.setAttribute(.null(), forKeyword: Self.code("subj"))
+        let event = Self.event(eventClass, eventID)
         setUp(event)
         do {
             let reply = try event.sendEvent(options: [.waitForReply], timeout: 2)
@@ -294,7 +301,8 @@ final class MusicBridge: @unchecked Sendable {
     /// playing one song (even "inside" its playlist) gives a one-song queue, so next
     /// does nothing and playback stops when the song ends. So start the playlist in
     /// order and skip to the song, waiting for each skip to land (~0.35 s a song).
-    /// If that takes too long, fall back to the single song.
+    /// If that takes too long, fall back to the single song. If Music stops answering, start over once it
+    /// answers again (see `patiently`).
     /// Result: "queue" (playlist queued), "single" (fallback) or "failed".
     func cue(trackID: String, playlistID: String, position: Double,
              done: @escaping @MainActor @Sendable (String) -> Void) {
@@ -306,7 +314,6 @@ final class MusicBridge: @unchecked Sendable {
             return
         }
         let pos = position.isFinite ? max(0, Int(position)) : 0
-        let source = CueScript.source(track: t, playlist: p, position: pos)
         queue.async {
             let finish = { (result: String) in DispatchQueue.main.async { done(result) } }
             // A volume left over from a cue that was cut short goes back first, then the volume
@@ -314,26 +321,29 @@ final class MusicBridge: @unchecked Sendable {
             self.restoreSavedVolume()
             let key = Self.volumeToRestoreKey
             if UserDefaults.standard.object(forKey: key) == nil {
-                guard let v = self.execute(Self.volumeScript)?.stringValue.flatMap({ Int($0) }) else {
+                guard let v = self.patiently({ CueScript.ask("sound volume", retry: $0) }).flatMap({ Int($0) }) else {
                     Log.write("cue: couldn't read Music's volume; not cueing")
                     return finish("failed")
                 }
                 UserDefaults.standard.set(v, forKey: key)
             }
-            // The script puts the volume back itself when it finishes; if it didn't finish (timed
-            // out, Music stuck), restoreSavedVolume tries again and keeps the value until it can.
-            let result = self.execute(source, cacheable: false)?.stringValue
-            if result != nil { UserDefaults.standard.removeObject(forKey: key) } else { self.restoreSavedVolume() }
+            // Read here, not in the script: a second try would find it off.
+            let shuffle = self.patiently { CueScript.ask("shuffle enabled", retry: $0) } == "true"
+            let result = self.patiently {
+                CueScript.source(track: t, playlist: p, position: pos, shuffle: shuffle, retry: $0)
+            }
+            self.restoreSavedVolume()   // the script leaves the volume at 1
             finish(result ?? "failed")
         }
     }
 
-    private static let volumeScript = """
-    if application "Music" is not running then return ""
-    with timeout of 5 seconds
-    tell application "Music" to return (sound volume as string)
-    end timeout
-    """
+    /// Runs `script(false)` and, if Music stops answering, `script(true)`: the retry (see `CueScript.timeout`).
+    private func patiently(_ script: (Bool) -> String) -> String? {
+        if let result = execute(script(false), cacheable: false)?.stringValue { return result }
+        guard unresponsive else { return nil }   // another error, or Music quit
+        Log.write("cue: trying again once Music answers")
+        return execute(script(true), cacheable: false)?.stringValue
+    }
 
     // MARK: - Commands
 
@@ -341,15 +351,16 @@ final class MusicBridge: @unchecked Sendable {
     /// take seconds, and waiting would stall every status update behind it).
     /// Does nothing if Music isn't running (it would launch it, window in front).
     /// `cacheable: false` for commands with a value in them (see `execute`).
-    private func command(_ cmd: String, cacheable: Bool = true) {
-        run("""
+    private func command(_ cmd: String, cacheable: Bool = true) { run(Self.telling(cmd), cacheable: cacheable) }
+    private static func telling(_ cmd: String) -> String {
+        """
         if application "Music" is not running then return
         tell application "Music"
             ignoring application responses
                 \(cmd)
             end ignoring
         end tell
-        """, cacheable: cacheable)
+        """
     }
 
     // Transport buttons skip the AppleScript queue entirely: they send Music's raw
@@ -362,11 +373,7 @@ final class MusicBridge: @unchecked Sendable {
 
     private func send(_ eventID: String, fallback: String) {
         eventQueue.async {
-            let target = NSAppleEventDescriptor(bundleIdentifier: Self.bundleID)
-            let event = NSAppleEventDescriptor(eventClass: Self.code("hook"), eventID: Self.code(eventID),
-                                               targetDescriptor: target, returnID: -1, transactionID: 0)
-            // AppleScript always adds an empty "subject"; some commands need it.
-            event.setAttribute(.null(), forKeyword: Self.code("subj"))
+            let event = Self.event(Self.code("hook"), Self.code(eventID))
             // The AppleScript fallback is only for an event Music never got or doesn't handle. One that
             // timed out is already in Music's queue and runs once Music is free (say, after its message
             // is dismissed): sending the command again would undo a play/pause or skip two songs.
@@ -392,8 +399,17 @@ final class MusicBridge: @unchecked Sendable {
 
     func playPause() { send("PlPs", fallback: "playpause") }
     func next() { send("Next", fallback: "next track") }
-    /// Music's own volume (not the Mac's). 0...100.
-    func setVolume(_ v: Int) { command("set sound volume to \(max(0, min(100, v)))", cacheable: false) }
+    /// The newest volume asked for, until it's sent.
+    private let wantedVolume = OSAllocatedUnfairLock<Int?>(initialState: nil)
+    /// Music's own volume (not the Mac's). 0...100. Music drops a change that comes within ~0.1 s of another
+    /// one, so of those waiting (behind a cue, say) only the newest is sent, and the script then waits.
+    func setVolume(_ v: Int) {
+        wantedVolume.withLock { $0 = max(0, min(100, v)) }
+        queue.async {
+            guard let v = self.wantedVolume.withLock({ v in defer { v = nil }; return v }) else { return }
+            _ = self.execute(Self.telling("set sound volume to \(v)\ndelay 0.15"), cacheable: false)
+        }
+    }
     /// For a play before Music's volume was ever read: Music's own volume decides. It waits for
     /// Music's answer, so a play queued after it finds the volume already up.
     func raiseVolumeIfMuted(to v: Int) {

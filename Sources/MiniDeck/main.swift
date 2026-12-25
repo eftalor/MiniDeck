@@ -61,9 +61,11 @@ final class PlayerPanel: NSPanel {
         saveTopLeft()
         model.onCompactChange = { [weak self] in self?.switchMode() }
         panel.orderFrontRegardless()
-        // The song list grows the window downward; keep the top edge where it is.
+        // The song list grows the window downward; the top edge stays while there's room below.
+        // Its frame is read now: SwiftUI resizes the window itself before `fitToContent` runs.
         model.onLayoutChange = { [weak self] in
-            DispatchQueue.main.async { DispatchQueue.main.async { self?.fitToContent(animated: true) } }
+            let old = self?.panel.frame
+            DispatchQueue.main.async { DispatchQueue.main.async { self?.fitToContent(animated: true, from: old) } }
         }
         // Stop redrawing and slow polling while the player can't be seen.
         NotificationCenter.default.addObserver(
@@ -151,11 +153,13 @@ final class PlayerPanel: NSPanel {
 
     @objc func toggleCompact() { model.compact.toggle() }
 
-    func fitToContent(animated: Bool) {
+    /// `from`: the frame before the content changed, if SwiftUI may have resized the window since.
+    func fitToContent(animated: Bool, from: NSRect? = nil) {
         guard let host = panel.contentView else { return }
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
-        let top = panel.frame.maxY
+        let vf = (panel.screen ?? NSScreen.main)?.visibleFrame
+        let top = vf.map { Placement.resizedTop(from ?? panel.frame, to: size.height, in: $0) } ?? panel.frame.maxY
         panel.setFrame(NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height),
                        display: true, animate: animated)
         panel.invalidateShadow()
@@ -184,11 +188,13 @@ final class PlayerPanel: NSPanel {
         model.saveResumePoint()
         model.finishCueBeforeQuit()   // before Music quits, or it keeps the resume's volume of 1
         model.quitMusicIfWanted()
+        Log.flush()
     }
 }
 
 NSSetUncaughtExceptionHandler { e in
     Log.write("UNCAUGHT \(e.name.rawValue): \(e.reason ?? "") \(e.callStackSymbols.prefix(15).joined(separator: "\n"))")
+    Log.flush()
 }
 Log.write("start \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "")")
 let app = NSApplication.shared

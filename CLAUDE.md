@@ -101,7 +101,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   list, recomputed only when the query or the playlists change).
 - `TrackListView.swift`: the song list (`Equatable`; VoiceOver: one button per song).
 - `main.swift`: the borderless non-activating `NSPanel`, app menu, occlusion tracking, placement.
-- `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`.
+- `About.swift`: the standard About panel. `Log.swift`: `~/Library/Logs/MiniDeck.log`, written on
+  its own queue; `Log.flush()` before the process ends.
 - `Tooltip.swift` (0.34): `.tip("...")`, tooltips that work while MiniDeck isn't active. Use it, never `.help`
   or AppKit's `toolTip` (`DragAreaView` has its own `help` for the strip). Give `.tip(text, id:)` an id when the
   text can change while hovered (the volume's), or leaving the view won't hide it.
@@ -118,28 +119,51 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   while that playlist is already playing, so "next" goes nowhere. Only `play <playlist>` queues the rest.
   - To start mid-playlist, `cue`:
     1. mutes Music and turns shuffle off;
-    2. plays the playlist, then sends `next track` until the wanted persistent ID is current, waiting for each skip to
-       land (~0.35 s a song; fast `next` loops get ignored);
-    3. seeks, pauses, and restores the volume and shuffle.
+    2. plays the playlist, waits until it really plays, then sends `next track` until the wanted persistent ID is
+       current, waiting for each skip to land (~0.35 s a song; fast `next` loops get ignored);
+    3. pauses, seeks and restores shuffle. `restoreSavedVolume` then puts the volume back.
+  - **Music starts a song 0.2-0.35 s after `play` returns.** Until then it ignores a pause, may still name the song
+    before, and can lose a skip. So the script waits for "playing", and repeats a pause until it works. (Before 0.36,
+    resuming a playlist's first song sometimes ended up playing.) Position and shuffle read wrong for up to ~2 s more
+    (`StateHold.loaded` keeps the position on screen until then).
+  - **Music drops a volume change that comes within ~0.1 s of another one**, without an error (90 ms: 3 of 20 lost).
+    So `setVolume` sends only the newest of those waiting and then waits 0.15 s; otherwise a mute during a load made
+    Music play at volume 0.
   - It gives up after 25 s and plays the single song instead. Music doesn't restore its own queue after a relaunch.
   - **The volume around a cue** (since 0.35): before the script, `cue` saves Music's volume in UserDefaults
-    `volumeToRestore`, removed once the script has finished. If MiniDeck quits mid-cue, it pauses Music and sets
-    the volume back with raw Apple Events; anything missed is restored (only if Music is still at 1 or lower) when
-    Music next answers. Before 0.35 a quit mid-cue left Music at volume 1.
+    `volumeToRestore`, removed only once `restoreSavedVolume` has checked that it's back (the script leaves it at 1).
+    If MiniDeck quits mid-cue, it pauses Music and sets the volume back with raw Apple Events; anything missed is
+    restored (only if Music is still at 1 or lower) when Music next answers. Before 0.35 a quit mid-cue left Music at
+    volume 1.
   - While a cue runs (`cueInProgress`), the spinner stays up until it ends, and Next/Previous wait in `afterLoading`
     (Play/Pause in `playIntent`), so they can't land inside the skip loop. The cue always ends paused; the model
-    plays when loading ends if `playIntent` still says so.
+    plays when loading ends if `playIntent` still says so: the saved song if it's still waiting (`resumePending`),
+    a playlist chosen meanwhile (`chosenPlaylist`), or else what Music has.
+  - No status answer at launch means unknown, not idle: no cue then (it could cut off playing music). The saved song
+    stays on screen until Play, or until Music plays something.
   - `with timeout` applies per command and `try` swallows a timeout, so in `CueScript` every `try` rethrows -1712.
+    A stuck Music still runs the last command it got once it's free, so giving up there left it playing some song.
+    The cue starts over instead (`patiently`), and this second try waits for Music as long as it takes.
+  - **A script waiting for Music when it's force-quit gets -609**, and any further command starts Music again. So every
+    `try` rethrows that too, and `execute` waits 0.5 s: a dead Music still counts as running for 10-20 ms.
 - **AppleScript reserved words** in Music's dictionary: `st`, `before`. Prefix script variables with `md`. When
   changing a script, check it with `osacompile`, and make sure error paths restore Music's volume.
 - **Startup:** Music sends Paused/Stopped notifications while launching. `apply()` ignores notifications while
   `loadingText` is set, or the UI flashes "Not playing".
+- **Starting a song:** Music announces "paused" just before "playing", and a slow status answer can still say "paused"
+  after that. So `StateHold` shows the pressed state for 1.5 s, and Music is asked again when that ends if it said
+  otherwise. Don't hold back "stopped" while a song is on screen: the song list, the saved place and a quitting Music
+  rely on it. (Tried: the list stayed on the old playlist's songs, because `current playlist` fails until the new one
+  really starts.)
 - **Popovers must not change size while open**: resizing one while typing crashed AppKit (`NSPopoverFrame
   setFrameSize` during a constraints pass). The playlist picker has a fixed size.
 - **Music stops answering while it shows a message** (on the Pro: a warning when asked to play at volume 0).
   Every script has a `with timeout`; a -1712 timeout sets `musicBlocked`, and the player shows a "Music is showing a
-  message" button that brings Music forward. `ensureAudible()` raises a 0 volume before any play; `cue` skips at
+  message" button that brings Music forward. Only a status answer clears it: other scripts can end without an
+  error while Music is stuck. `ensureAudible()` raises a 0 volume before any play; `cue` skips at
   volume 1, not 0. To simulate an unresponsive Music: `kill -STOP $(pgrep -x Music)`, then `kill -CONT`.
+  - Music shows that warning on its own whenever it *starts* at volume 0, whatever the volume is by then. Until it's
+    dismissed, Music does answer, but it plays on, ignores a pause and refuses to quit. Not handled.
 - **SF Symbols that don't exist render as nothing**, with no error: `circle.grid.2x3.fill` (the planned grip) is
   missing on macOS 27. Check with `NSImage(systemSymbolName:accessibilityDescription:) != nil` in `swift -e`.
 - **Non-activating panel**: to type into a popover, call `NSApp.activate` and make the field first responder.

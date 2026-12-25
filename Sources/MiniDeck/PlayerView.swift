@@ -71,6 +71,9 @@ struct PlayerView: View {
 
     static let stripWidth: CGFloat = 340
 
+    /// Tooltip of the "Music is showing a message" button, in both modes.
+    private static let blockedHelp = "Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward."
+
     /// ⠿ ⏮ ⏯ ⏭  Title — Artist  🔊 ♫▾, as tall as the menu bar.
     private var strip: some View {
         let h = model.stripHeight
@@ -93,7 +96,7 @@ struct PlayerView: View {
                         .foregroundStyle(Color.orange).frame(width: 20, height: h)
                 }
                 .buttonStyle(.plain)
-                .tip("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                .tip(Self.blockedHelp)
                 .accessibilityLabel("Music is showing a message. Show Music")
             }
             if model.loadingText != nil {
@@ -177,7 +180,7 @@ struct PlayerView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.orange)
-                    .tip("Music isn't answering, usually because it's waiting for you to click a message. Click to bring Music forward.")
+                    .tip(Self.blockedHelp)
                 } else if model.automationDenied {
                     Button(action: model.openAutomationSettings) {
                         Label("Not allowed to control Music: click for Settings", systemImage: "lock")
@@ -208,7 +211,7 @@ struct PlayerView: View {
                         .accessibilityLabel("Playlist: \(model.info.playlist)")
                 }
                 ProgressBar(drag: model.progressDrag, position: model.info.position, stamp: model.positionStamp,
-                            duration: model.info.duration, isPlaying: model.info.isPlaying,
+                            duration: model.info.duration, isPlaying: model.clockRunning,
                             visible: model.windowVisible, onSeek: model.seek(fraction:))
                 HStack(spacing: 10) {
                     control("backward.fill", size: 14, label: "Previous song", action: model.previous)
@@ -355,9 +358,7 @@ struct ProgressBar: View {
 
     /// Position now, counting time played since the last poll.
     private func live(at now: Date) -> Double {
-        var p = position
-        if isPlaying { p += now.timeIntervalSince(stamp) }
-        return duration > 0 ? min(p, duration) : p
+        SongClock.position(position, since: stamp, duration: duration, running: isPlaying, at: now)
     }
 
     var body: some View {
@@ -519,16 +520,16 @@ struct PlaylistMenu: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 0) {
-                                ForEach(Array(list.enumerated()), id: \.element.id) { i, item in
-                                    row(item, selected: i == picker.selection)
+                                ForEach(list) { item in
+                                    row(item, selected: item.id == picker.selectedID)
                                         .onTapGesture { model.choosePlaylist(item.playlist) }
-                                        .onHover { if $0 { picker.hovered(i) } }
+                                        .onHover { if $0 { picker.hovered(item.id) } }
                                         .accessibilityAction { model.choosePlaylist(item.playlist) }
                                 }
                             }
                         }
-                        .onAppear { scroll(proxy, to: picker.selection, anchor: .center) }
-                        .onChange(of: picker.selection) { _, i in scroll(proxy, to: i, anchor: nil) }
+                        .onAppear { if let id = picker.selectedID { proxy.scrollTo(id, anchor: .center) } }
+                        .onChange(of: picker.selectedID) { _, id in if let id { proxy.scrollTo(id) } }
                     }
                 }
             }
@@ -545,11 +546,6 @@ struct PlaylistMenu: View {
         }
         .padding(8)
         .fixedSize()
-    }
-
-    private func scroll(_ proxy: ScrollViewProxy, to i: Int, anchor: UnitPoint?) {
-        guard picker.filtered.indices.contains(i) else { return }
-        proxy.scrollTo(picker.filtered[i].id, anchor: anchor)
     }
 
     private func row(_ m: PlaylistPicker.Match, selected: Bool) -> some View {

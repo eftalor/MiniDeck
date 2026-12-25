@@ -63,9 +63,9 @@ enum ArtCache {
     }
 
     /// Keep a picture: `data` (the image file it came from) on disk as a JPEG of at most 600 px
-    /// (Music's own art can be several MB), and that small version in memory. `image` is the
-    /// full-size picture already on screen; it isn't kept, since decoded it can take tens of MB.
-    @MainActor static func store(_ data: Data, image: NSImage, for key: String) {
+    /// (Music's own art can be several MB), and that small version in memory. The full-size picture
+    /// on screen isn't kept, since decoded it can take tens of MB.
+    @MainActor static func store(_ data: Data, for key: String) {
         guard !key.isEmpty else { return }
         let url = file(key)
         Cache.io.async {
