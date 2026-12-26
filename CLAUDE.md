@@ -57,7 +57,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - Pushing workflow files needs the gh token's `workflow` scope (`gh auth refresh -h github.com -s workflow`). The
   repo's credential helper is reset to only `!gh auth git-credential`, because a global osxkeychain helper held a
   stale token.
-- Only release when the user asks ("release it"). Otherwise commit and push to `main`.
+- Only release when the user asks ("release it"). Show the exact diff before committing, and push to `main` only with
+  the user's explicit approval.
 
 ## Code map
 
