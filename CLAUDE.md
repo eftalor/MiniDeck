@@ -2,7 +2,7 @@
 
 A floating mini player for Apple Music on macOS that controls Music.app through AppleScript and Apple Events.
 User-facing docs are in `README.md`. This file covers how to build, test and release, and the traps found so far
-(up to 0.35, 2026-12-20).
+(up to 0.36, 2026-12-25).
 
 ## Build
 
@@ -16,14 +16,14 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     picker) lives in small objects in `UIState.swift`, each watched only by the subview that shows it
     (`WindowButtons`, `ProgressBar`, `VolumeButton`, `PlaylistMenu`). `TrackListView` takes plain values and is
     used with `.equatable()`. Keep new fast-changing state out of `PlayerModel`'s `@Published` properties.
-- **Strict concurrency is on** (`StrictConcurrency` in `Package.swift`, as warnings) and the build has **zero
-  warnings**: keep it that way. `PlayerModel`, `AppDelegate`, `About` and `Tooltip` are `@MainActor`. MusicBridge parses
+- **Strict concurrency is on** (`StrictConcurrency` in `Package.swift`, as warnings) and the build has **zero compiler
+  warnings**: keep it that way. (The linker's `search path ... not found` lines come from the Command Line Tools.)
+  `PlayerModel`, `AppDelegate`, `About` and `Tooltip` are `@MainActor`. MusicBridge parses
   script results into `Sendable` values on its queue and calls `@MainActor @Sendable` completions on main.
   Main-queue callbacks (Timer, NotificationCenter with `queue: .main`) use `MainActor.assumeIsolated`.
-- **Checks:** `swift run core-checks` runs the checks in `Sources/CoreChecks` against `MiniDeckCore` (fuzzy search,
-  the status and song-list parsers, window placement) and exits 1 on a failure. It's a plain executable because
-  the Command Line Tools have no XCTest and Swift Testing needs macros; `swift test` finds no tests. Put new pure
-  logic in `MiniDeckCore` and add checks for it.
+- **Checks:** `swift run core-checks` runs the checks in `Sources/CoreChecks` against `MiniDeckCore` (what's in it: see
+  the code map) and exits 1 on a failure. It's a plain executable because the Command Line Tools have no XCTest and
+  Swift Testing needs macros; `swift test` finds no tests. Put new pure logic in `MiniDeckCore` and add checks for it.
 - `swift build` is a quick compile check. `./build.sh` makes the real app: arm64 and x86_64 built separately
   (`--scratch-path .build-arm64` / `.build-x86`), joined with `lipo`, ad-hoc signed, bundle id `local.minideck`,
   version from `VERSION`. It leaves `MiniDeck.app` and `dist/MiniDeck.zip`; `--install` copies to `~/Applications`.
@@ -39,7 +39,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - writes `VERSION` and commits it;
   - makes an annotated tag (its message becomes the release notes), pushes, then follows the CI run.
     Git strips lines starting with `#` from the tag message, so CHANGELOG headings (`### Interface`) vanish:
-    pass them as `**bold**` lines (done for 0.35).
+    pass them as `**bold**` lines (done for 0.35 and 0.36).
+  - It can end with `failed to get jobs: HTTP 404` right after the push, when GitHub hasn't listed the run's jobs yet.
+    The release is still being built: don't run it again, follow the run with `gh run list --workflow build.yml` and
+    `gh run watch <id>`.
 - `.github/workflows/build.yml`:
   - runner `macos-26`, newest `/Applications/Xcode_26.*`, fails if the SDK is below 26 (Liquid Glass needs it);
   - builds with one retry, then checks both architectures, `NSGlassEffectView`, the version and the signature;
@@ -58,9 +61,15 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 
 ## Code map
 
-- `Sources/MiniDeckCore` (library): `PlayerState`, `TrackInfo`, `QueueTrack`, `MusicParse` (status and song-list
-  answers), `Fuzzy`, `Placement.anchored`. `Sources/CoreChecks`: the `core-checks` runner.
-- `BUGS.md`: the work list from the 2026-12-20 code review (Hebrew), with what was fixed and what was skipped and why.
+- `Sources/MiniDeckCore` (library: no UI, never talks to Music), checked by `Sources/CoreChecks`:
+  - `Types.swift`: `PlayerState`, `TrackInfo`, `QueueTrack`; `MusicParse` (status and song-list answers); `PlayIntent`
+    (play once loading ends?), `PollGate` (drops a status answer from before a change), `StateHold` (keeps the pressed
+    state and a loaded position on screen for a moment); `VolumeBeforePlay`, `VolumeSteps`, `SongClock`,
+    `PickerSelection`, `LogFile`, `Placement`;
+  - `CueScript.swift`: the scripts that load a song and put the volume back (see the queue section below);
+  - `Fuzzy.swift`: the picker's search (subsequence match that scores word starts and runs, ignores case and accents).
+- `BUGS.md` (Hebrew): the 2026-12-20 code review and the two fix rounds of 0.36: what was fixed, what was skipped and
+  why. **The open bugs are listed at its end.**
 - `MusicBridge.swift`:
   - all Music access: NSAppleScripts run on one serial queue (NSAppleScript isn't thread-safe; `execute` asserts
     it). Only fixed scripts are cached (`cacheable: false` for any with a value in them, or each value would add a
@@ -70,14 +79,14 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - transport buttons send raw Apple Events (`hookPlPs` / `hookNext` / `hookPrev`) so they never wait behind a slow
     query. A timeout isn't resent (the event is already in Music's queue); the AppleScript fallback is only for
     events Music didn't get or doesn't handle;
-  - `status` returns 11 `|`-separated fields (the last is Music's `sound volume`);
+  - `status` returns 11 fields separated by U+001F, logged as `|` (the last is Music's `sound volume`);
   - `cue(trackID:playlistID:position:)`: see the queue section below. Its script is `CueScript` in `MiniDeckCore`;
     core-checks runs it with stand-ins for Music's commands.
 - `PlayerModel.swift`:
-  - state; polling (1 s tick timer, polls every 5 s while playing and visible, 15 s otherwise); Music's
-    `com.apple.Music.playerInfo` distributed notification for instant updates;
-  - resume (saved in UserDefaults on quit and every 10 s), volume, the playlist-picker state;
-  - `enum Fuzzy` (subsequence match that scores word starts and runs, ignores case and accents).
+  - state; polling (1 s tick timer, polls every 1 s while loading, 5 s while playing and visible, 15 s otherwise, and
+    soon after a button press); Music's `com.apple.Music.playerInfo` distributed notification for instant updates;
+  - resume (saved in UserDefaults on quit and every 10 s while playing), volume, refreshing the playlists and playing
+    the picker's choice.
 - `PlayerView.swift`:
   - the player; the volume popover; the playlist picker popover; the right-click menu;
   - `ScrollCatcher` (scroll over the volume icon);
@@ -108,7 +117,8 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   text can change while hovered (the volume's), or leaving the view won't hide it.
 - `Cache.swift` (0.31), in `~/Library/Caches/local.minideck`:
   - `ArtCache`: per album (artist + album), memory plus 600 px JPEGs on disk, LRU-trimmed to 50 MB;
-  - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or on Refresh;
+  - `TrackCache`: song list per playlist ID; shown at once, re-asked from Music only when over 5 minutes old or when the
+    list is switched on (Refresh reloads only the playlists);
   - `PlaylistCache`: the playlist list, loaded at start and refreshed once per launch (an empty answer, which
     Music gives while its library loads, keeps the cached list).
   - The log shows `art: cache|from Music|online` per new album.
@@ -129,12 +139,13 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   - **Music drops a volume change that comes within ~0.1 s of another one**, without an error (90 ms: 3 of 20 lost).
     So `setVolume` sends only the newest of those waiting and then waits 0.15 s; otherwise a mute during a load made
     Music play at volume 0.
-  - It gives up after 25 s and plays the single song instead. Music doesn't restore its own queue after a relaunch.
+  - It gives up after 25 s and loads only that song (`resume: single`: Next has nothing to play). The 60th song of a
+    playlist takes 20-24 s, so one 3 s stall in Music is enough. Music doesn't restore its own queue after a relaunch.
   - **The volume around a cue** (since 0.35): before the script, `cue` saves Music's volume in UserDefaults
-    `volumeToRestore`, removed only once `restoreSavedVolume` has checked that it's back (the script leaves it at 1).
-    If MiniDeck quits mid-cue, it pauses Music and sets the volume back with raw Apple Events; anything missed is
-    restored (only if Music is still at 1 or lower) when Music next answers. Before 0.35 a quit mid-cue left Music at
-    volume 1.
+    `volumeToRestore`, removed only once `restoreSavedVolume` has checked that it's back (the script leaves it at 1,
+    which Music reads back as 0). If MiniDeck quits mid-cue, it pauses Music and sets the volume back with raw Apple
+    Events; anything missed is restored (only if Music is still at 1 or lower) when Music next answers. Before 0.35 a
+    quit mid-cue left Music at volume 1.
   - While a cue runs (`cueInProgress`), the spinner stays up until it ends, and Next/Previous wait in `afterLoading`
     (Play/Pause in `playIntent`), so they can't land inside the skip loop. The cue always ends paused; the model
     plays when loading ends if `playIntent` still says so: the saved song if it's still waiting (`resumePending`),
@@ -146,8 +157,13 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
     The cue starts over instead (`patiently`), and this second try waits for Music as long as it takes.
   - **A script waiting for Music when it's force-quit gets -609**, and any further command starts Music again. So every
     `try` rethrows that too, and `execute` waits 0.5 s: a dead Music still counts as running for 10-20 ms.
+- **macOS can say Music isn't running although it is:** `NSRunningApplication.runningApplications(withBundleIdentifier:)`
+  was empty in 6 of 8 quits by Apple Event (`osascript`; the Dock's Quit sends one too), while
+  `NSWorkspace.shared.runningApplications` was right each time. `isMusicRunning`, `quitMusicIfWanted` and `showMusic`
+  still use the first one, so a quit can leave Music open, or nearly silent if a song was loading (see `BUGS.md`).
 - **AppleScript reserved words** in Music's dictionary: `st`, `before`. Prefix script variables with `md`. When
-  changing a script, check it with `osacompile`, and make sure error paths restore Music's volume.
+  changing a script, check it with `osacompile`. (The cue script's error paths don't put the volume back:
+  `restoreSavedVolume` does that after it.)
 - **Startup:** Music sends Paused/Stopped notifications while launching. `apply()` ignores notifications while
   `loadingText` is set, or the UI flashes "Not playing".
 - **Starting a song:** Music announces "paused" just before "playing", and a slow status answer can still say "paused"
@@ -158,10 +174,10 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
 - **Popovers must not change size while open**: resizing one while typing crashed AppKit (`NSPopoverFrame
   setFrameSize` during a constraints pass). The playlist picker has a fixed size.
 - **Music stops answering while it shows a message** (on the Pro: a warning when asked to play at volume 0).
-  Every script has a `with timeout`; a -1712 timeout sets `musicBlocked`, and the player shows a "Music is showing a
-  message" button that brings Music forward. Only a status answer clears it: other scripts can end without an
-  error while Music is stuck. `ensureAudible()` raises a 0 volume before any play; `cue` skips at
-  volume 1, not 0. To simulate an unresponsive Music: `kill -STOP $(pgrep -x Music)`, then `kill -CONT`.
+  Every script that waits for an answer has a `with timeout`; a -1712 timeout sets `musicBlocked`, and the player shows
+  a "Music is showing a message" button that brings Music forward. Only a status answer, or Music quitting, clears it:
+  other scripts can end without an error while Music is stuck. `ensureAudible()` raises a 0 volume before any play;
+  `cue` skips at volume 1, not 0. To simulate an unresponsive Music: `kill -STOP $(pgrep -x Music)`, then `kill -CONT`.
   - Music shows that warning on its own whenever it *starts* at volume 0, whatever the volume is by then. Until it's
     dismissed, Music does answer, but it plays on, ignores a pause and refuses to quit. Not handled.
 - **SF Symbols that don't exist render as nothing**, with no error: `circle.grid.2x3.fill` (the planned grip) is
@@ -194,7 +210,14 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   mouse away: check `CGEvent(source: nil)!.location` if a hover doesn't show.
 - Opening the About panel via System Events: `click menu item "About MiniDeck" of menu 1 of menu bar item "MiniDeck"
   of menu bar 1` of process "MiniDeck".
-- Most behaviour is visible in `~/Library/Logs/MiniDeck.log`: status lines, notifications, `resume: queue|single`.
+- Most behaviour is visible in `~/Library/Logs/MiniDeck.log` (past 1 MB it moves to `MiniDeck.log.1`): notifications,
+  `resume: queue|single|failed`, `play from list: ...`. The `status raw:` line comes at most once a minute, so for the
+  state right now ask Music.
+- Tests against the real Music:
+  - one at a time: two runs drive the same two apps, and then neither result counts;
+  - with every `kill -STOP`, start a background `kill -CONT` that runs by itself, in case the test dies;
+  - wait 1.5 s after setting Music's volume or shuffle before quitting it, or it may not save them. Never quit it at
+    volume 0 (see the warning above).
 
 ## Ideas not done yet
 
@@ -202,11 +225,12 @@ User-facing docs are in `README.md`. This file covers how to build, test and rel
   items. Options were a real `NSStatusItem` with inline buttons, or the strip placed inside the menu bar itself
   (override `constrainFrameRect`, status-bar window level; risks the notch and covering menu items).
 - Not yet checked by hand: Spaces and full-screen behaviour (needs a person to switch Spaces), and the strip moving
-  between screens with different menu bar heights (only one screen on the Air).
+  between screens with different menu bar heights (needs a second display).
 - **Resume for songs outside a playlist:** a song played from an Apple Music station or "Up Next" is saved with
   `playlist = ""` and may not be in the library, so `cue` can't find it and logs `resume: failed`. Handle it more
   gracefully (e.g. show "Couldn't resume" and stay on the saved song, or skip the resume).
 - Polling while playing could go from every 5 s to 10 s (notifications already catch song changes). It's a small gain.
 - An online cover that's wrong gets cached; maybe a "Refresh artwork" in the right-click menu.
 - Repeat button, media keys / shortcuts, album art in the song list, a shorter startup spinner
-  (about 14 s cold: Music launch plus cue), Developer ID signing and notarization, a Homebrew cask.
+  (with Music closed: ~4 s until the cue starts, then ~0.35 s a song), Developer ID signing and notarization, a
+  Homebrew cask.

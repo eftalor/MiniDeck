@@ -110,11 +110,12 @@ The app is ad-hoc signed, not notarized. If you copy the zip to another Mac, rig
 
 ### Releasing
 
-The version lives in `VERSION`. GitHub Actions builds every push on macOS 26 with Xcode 26; a version tag
-also publishes a release. To publish a new version (updates `VERSION`, tags, pushes, then follows the build):
+The version lives in `VERSION`. GitHub Actions builds every push to `main` that changes code, on macOS 26 with
+Xcode 26; a version tag also publishes a release. To publish a new version (updates `VERSION`, tags, pushes, then
+follows the build):
 
 ```sh
-./release.sh 0.35 "What changed"
+./release.sh X.Y "What changed"
 ```
 
 The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` plus a plain `MiniDeck.zip`
@@ -125,8 +126,9 @@ The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` 
 | Piece | What it does |
 |---|---|
 | `MusicBridge.swift` | Talks to Music.app: compiled AppleScript on a serial queue for queries, raw Apple Events for the transport buttons so they never wait behind a slow query |
-| `PlayerModel.swift` | State, polling, Music's `playerInfo` notifications for instant track changes, resume, volume, artwork fallback, the fuzzy playlist matcher |
+| `PlayerModel.swift` | State, polling, Music's `playerInfo` notifications for instant track changes, resume, volume, artwork fallback |
 | `PlayerView.swift` | The SwiftUI player and controls-only strip, glass background, playlist picker |
+| `UIState.swift` | Small state that changes often: volume, hover, the playlist picker |
 | `Marquee.swift` | The strip's scrolling title and drag areas |
 | `TrackListView.swift` | The optional song list |
 | `main.swift` | The floating borderless panel, app menu and lifecycle |
@@ -134,6 +136,7 @@ The tag message becomes the release notes. Each release gets `MiniDeck-x.y.zip` 
 | `About.swift` | The About window |
 | `Tooltip.swift` | Tooltips that show even while MiniDeck isn't the active app |
 | `Log.swift` | The debug log |
+| `Sources/MiniDeckCore` | Logic without UI: fuzzy search, reading Music's answers, the script that loads a song, window placement. Checked with `swift run core-checks` |
 | `icon/make-icon.swift` | Draws the app icon (`swift icon/make-icon.swift`) |
 
 A debug log is written to `~/Library/Logs/MiniDeck.log`.
@@ -141,9 +144,12 @@ A debug log is written to `~/Library/Logs/MiniDeck.log`.
 ### Known limits
 
 - **AutoPlay and AutoMix** aren't exposed to scripting by Music, so MiniDeck can't show or toggle them.
-- Album-art fallback uses the public iTunes Search API (only the artist/album names are sent).
-- Starting in the middle of a playlist (resume, or double-clicking a song) takes a few seconds: Music's scripting
-  can only queue a playlist from its start, so MiniDeck starts it muted and skips ahead to the song.
+- Album-art fallback uses the public iTunes Search API. It's sent the artist, the album (or the song's title if there's
+  no album) and your Mac's region.
+- Starting in the middle of a playlist (resume, or double-clicking a song) takes about a third of a second for each song
+  before it: Music's scripting can only queue a playlist from its start, so MiniDeck starts it muted and skips ahead.
+  If that takes more than 25 seconds, which can happen from about 60 songs in, only that song is loaded, and next has
+  nothing to play.
 
 ## Roadmap
 
